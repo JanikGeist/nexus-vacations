@@ -6,29 +6,37 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { Request } from "express";
-import type { Prisma, Trip } from "@prisma/client";
+import type { Comment, Prisma, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient } from "../sharing/sharing.client";
+import { FlightTimeEstimator } from "../flight-time/flight-time-estimator";
 import type { Identity } from "../authz/identity";
 import type { CreateTripDto } from "./dto/create-trip.dto";
 import type { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import type { CreateProposalDto } from "./dto/create-proposal.dto";
 import type { CastVoteDto } from "./dto/cast-vote.dto";
 import type { LockTripDto } from "./dto/lock-trip.dto";
+import type { CreateCommentDto } from "./dto/create-comment.dto";
 
 export interface Access {
   owner: boolean;
   write: boolean;
 }
 
-const withVotes = { votes: true } satisfies Prisma.ProposalInclude;
-type ProposalRow = Prisma.ProposalGetPayload<{ include: typeof withVotes }>;
+const proposalInclude = {
+  votes: true,
+  _count: { select: { comments: true } },
+} satisfies Prisma.ProposalInclude;
+type ProposalRow = Prisma.ProposalGetPayload<{
+  include: typeof proposalInclude;
+}>;
 
 @Injectable()
 export class TripsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sharing: SharingClient,
+    private readonly flightTime: FlightTimeEstimator,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -53,15 +61,15 @@ export class TripsService {
 
     const proposals = await this.prisma.proposal.findMany({
       where: { tripId },
-      include: withVotes,
+      include: proposalInclude,
       orderBy: { createdAt: "asc" },
     });
 
     return {
       ...trip,
       myAccess: access,
-      proposals: proposals.map((p) =>
-        this.mapProposal(p, trip, identity.userId),
+      proposals: await Promise.all(
+        proposals.map((p) => this.mapProposal(p, trip, identity.userId)),
       ),
     };
   }
@@ -143,7 +151,7 @@ export class TripsService {
         lat: dto.lat,
         lng: dto.lng,
       },
-      include: withVotes,
+      include: proposalInclude,
     });
     return this.mapProposal(proposal, trip, identity.userId);
   }
@@ -210,6 +218,77 @@ export class TripsService {
     });
   }
 
+  /**
+   * Comments are discussion, not decision-making — unlike proposals/votes,
+   * adding one is allowed even after the trip is locked, and (unlike votes)
+   * authorship is always visible: anonymousVoting only governs vote responses.
+   * Any member (read-only share included) may comment.
+   */
+  async addComment(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+    dto: CreateCommentDto,
+  ): Promise<Comment> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    await this.getProposalOr404(tripId, proposalId);
+
+    return this.prisma.comment.create({
+      data: {
+        proposalId,
+        userId: identity.userId,
+        username: identity.username || identity.userId,
+        body: dto.body,
+      },
+    });
+  }
+
+  async listComments(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+  ): Promise<Comment[]> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    await this.getProposalOr404(tripId, proposalId);
+
+    return this.prisma.comment.findMany({
+      where: { proposalId },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async deleteComment(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+    commentId: string,
+  ): Promise<void> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: commentId },
+    });
+    if (!comment || comment.proposalId !== proposalId) {
+      throw new NotFoundException("Comment not found");
+    }
+    if (comment.userId !== identity.userId && !access.owner) {
+      throw new ForbiddenException(
+        "Only the author or the trip owner can delete a comment",
+      );
+    }
+
+    await this.prisma.comment.delete({ where: { id: commentId } });
+  }
+
   private assertNotLocked(trip: Trip): void {
     if (trip.status === "LOCKED") {
       throw new ConflictException(
@@ -258,11 +337,12 @@ export class TripsService {
   }
 
   /**
-   * Always includes vote counts and the requester's own vote. The per-voter
-   * breakdown (userId/username per vote) is only included when the trip has
-   * anonymous voting turned off.
+   * Always includes vote counts, the requester's own vote, comment count, and
+   * an estimated flight time from Germany. The per-voter breakdown
+   * (userId/username per vote) is only included when the trip has anonymous
+   * voting turned off.
    */
-  private mapProposal(
+  private async mapProposal(
     proposal: ProposalRow,
     trip: Trip,
     requestingUserId: string,
@@ -271,13 +351,19 @@ export class TripsService {
     const downvotes = proposal.votes.filter((v) => v.value === "DOWN").length;
     const myVote =
       proposal.votes.find((v) => v.userId === requestingUserId)?.value ?? null;
+    const flightTimeFromGermany = await this.flightTime.estimate(
+      proposal.lat,
+      proposal.lng,
+    );
 
-    const { votes, ...rest } = proposal;
+    const { votes, _count, ...rest } = proposal;
     return {
       ...rest,
       upvotes,
       downvotes,
       myVote,
+      commentCount: _count.comments,
+      flightTimeFromGermany,
       ...(trip.anonymousVoting
         ? {}
         : {

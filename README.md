@@ -31,7 +31,31 @@ creator is its owner (full access). Everyone else's access is a live
 
 `POST /:id/lock { proposalId }` (owner only) marks the trip `LOCKED` and
 records the winning proposal. While locked, no new proposals or votes are
-accepted. `POST /:id/unlock` reopens it.
+accepted (comments are still allowed — see below). `POST /:id/unlock`
+reopens it.
+
+## Estimated flight time from Germany
+
+Every proposal in `GET /:id` includes a `flightTimeFromGermany` estimate —
+great-circle distance from Hamburg Airport (HAM) converted to a duration via
+an assumed cruise speed plus fixed ground overhead. It is **not** a real
+scheduled flight (no airline/route/schedule data involved); the response
+always carries `estimated: true` and a `note` spelling that out, plus the
+origin it was measured from.
+
+This is intentionally behind the `FlightTimeEstimator` abstraction
+(`src/flight-time/flight-time-estimator.ts`) so a real flight-search API can
+be swapped in later — implement the interface, rebind it in
+`flight-time.module.ts`, and nothing in `TripsService` changes.
+
+## Comments
+
+`POST/GET /:id/proposals/:proposalId/comments` and
+`DELETE /:id/proposals/:proposalId/comments/:commentId`. Any member —
+including a read-only share — can comment; only the author or the trip
+owner can delete a comment. Unlike votes, comment authorship is always
+visible regardless of `anonymousVoting`, and commenting remains open even
+after the trip is locked since it's discussion, not decision-making.
 
 ## API
 

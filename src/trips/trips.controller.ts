@@ -21,16 +21,19 @@ import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import { CreateProposalDto } from "./dto/create-proposal.dto";
 import { CastVoteDto } from "./dto/cast-vote.dto";
 import { LockTripDto } from "./dto/lock-trip.dto";
+import { CreateCommentDto } from "./dto/create-comment.dto";
 
 // Traefik strips the whole `/api/vacations` prefix, so the primary resource is
-// mounted at the root (`/api/vacations` -> list). Ids are UUIDs; both `:tripId`
-// and `:proposalId` are constrained to a UUID shape so the sibling health
-// controller served under the same stripped prefix (/health) is never captured
-// as a trip id, regardless of controller registration order (mirrors nexus-todos).
+// mounted at the root (`/api/vacations` -> list). Ids are UUIDs; `:tripId`,
+// `:proposalId`, and `:commentId` are all constrained to a UUID shape so the
+// sibling health controller served under the same stripped prefix (/health) is
+// never captured as a trip id, regardless of controller registration order
+// (mirrors nexus-todos).
 const UUID =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const TRIP_ID = `:tripId(${UUID})`;
 const PROPOSAL_ID = `:proposalId(${UUID})`;
+const COMMENT_ID = `:commentId(${UUID})`;
 
 @Controller("")
 @UseGuards(ForwardedIdentityGuard)
@@ -123,5 +126,44 @@ export class TripsController {
     @Param("proposalId") proposalId: string,
   ) {
     return this.trips.removeVote(identity, req, tripId, proposalId);
+  }
+
+  @Post(`${TRIP_ID}/proposals/${PROPOSAL_ID}/comments`)
+  addComment(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("proposalId") proposalId: string,
+    @Body() dto: CreateCommentDto,
+  ) {
+    return this.trips.addComment(identity, req, tripId, proposalId, dto);
+  }
+
+  @Get(`${TRIP_ID}/proposals/${PROPOSAL_ID}/comments`)
+  listComments(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("proposalId") proposalId: string,
+  ) {
+    return this.trips.listComments(identity, req, tripId, proposalId);
+  }
+
+  @Delete(`${TRIP_ID}/proposals/${PROPOSAL_ID}/comments/${COMMENT_ID}`)
+  @HttpCode(204)
+  deleteComment(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("proposalId") proposalId: string,
+    @Param("commentId") commentId: string,
+  ) {
+    return this.trips.deleteComment(
+      identity,
+      req,
+      tripId,
+      proposalId,
+      commentId,
+    );
   }
 }
