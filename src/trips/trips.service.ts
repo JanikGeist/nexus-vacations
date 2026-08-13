@@ -3,13 +3,18 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import type { Request } from "express";
 import type { Comment, Prisma, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { SharingClient } from "../sharing/sharing.client";
+import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { FlightTimeEstimator } from "../flight-time/flight-time-estimator";
+import {
+  NotificationsClient,
+  type OutgoingNotification,
+} from "../notifications/notifications.client";
 import type { Identity } from "../authz/identity";
 import type { CreateTripDto } from "./dto/create-trip.dto";
 import type { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
@@ -33,10 +38,13 @@ type ProposalRow = Prisma.ProposalGetPayload<{
 
 @Injectable()
 export class TripsService {
+  private readonly logger = new Logger(TripsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sharing: SharingClient,
     private readonly flightTime: FlightTimeEstimator,
+    private readonly notifications: NotificationsClient,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -106,18 +114,38 @@ export class TripsService {
       throw new BadRequestException("Proposal does not belong to this trip");
     }
 
-    return this.prisma.trip.update({
+    const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { status: "LOCKED", lockedProposalId: proposal.id },
     });
+
+    this.notifyAllMembers(updated, ownerUserId, {
+      channels: ["browser", "ntfy"],
+      title: `${trip.name}: decision locked in`,
+      body: `${proposal.label ?? `${proposal.lat}, ${proposal.lng}`} was chosen as the destination.`,
+      contextKey: "vacations-trip-locked",
+      data: { tripId: trip.id, proposalId: proposal.id },
+    });
+
+    return updated;
   }
 
   async unlock(ownerUserId: string, tripId: string): Promise<Trip> {
     const trip = await this.getOwnedTrip(ownerUserId, tripId);
-    return this.prisma.trip.update({
+    const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { status: "PLANNING", lockedProposalId: null },
     });
+
+    this.notifyAllMembers(updated, ownerUserId, {
+      channels: ["browser", "ntfy"],
+      title: `${trip.name} reopened`,
+      body: "The trip was reopened for more proposals and votes.",
+      contextKey: "vacations-trip-unlocked",
+      data: { tripId: trip.id },
+    });
+
+    return updated;
   }
 
   async createProposal(
@@ -153,6 +181,17 @@ export class TripsService {
       },
       include: proposalInclude,
     });
+
+    this.notifyAllMembers(trip, identity.userId, {
+      channels: ["browser", "ntfy"],
+      title: `New proposal for ${trip.name}`,
+      body: `${identity.username || identity.userId} proposed ${
+        dto.label ?? `${dto.lat}, ${dto.lng}`
+      }`,
+      contextKey: "vacations-proposal-created",
+      data: { tripId: trip.id, proposalId: proposal.id },
+    });
+
     return this.mapProposal(proposal, trip, identity.userId);
   }
 
@@ -234,9 +273,9 @@ export class TripsService {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
-    await this.getProposalOr404(tripId, proposalId);
+    const proposal = await this.getProposalOr404(tripId, proposalId);
 
-    return this.prisma.comment.create({
+    const comment = await this.prisma.comment.create({
       data: {
         proposalId,
         userId: identity.userId,
@@ -244,6 +283,20 @@ export class TripsService {
         body: dto.body,
       },
     });
+
+    // Narrower than proposals/locks: only the proposal's author is notified,
+    // not the whole trip — a comment thread paging every member would be noisy.
+    if (proposal.createdBy !== identity.userId) {
+      this.notifyUser(proposal.createdBy, {
+        channels: ["browser", "ntfy"],
+        title: `New comment on your proposal in ${trip.name}`,
+        body: `${identity.username || identity.userId}: ${dto.body.slice(0, 200)}`,
+        contextKey: "vacations-comment-added",
+        data: { tripId: trip.id, proposalId, commentId: comment.id },
+      });
+    }
+
+    return comment;
   }
 
   async listComments(
@@ -289,6 +342,50 @@ export class TripsService {
     await this.prisma.comment.delete({ where: { id: commentId } });
   }
 
+  /** Any member (owner or active share) can see the trip's access roster. */
+  async listAccess(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+  ): Promise<TripMember[]> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    return this.sharing.listMembers(trip.id);
+  }
+
+  /**
+   * Owner only. Confirms the share actually belongs to this trip (beyond
+   * nexus-sharing's own ownership check) before revoking, then notifies the
+   * removed member.
+   */
+  async revokeAccess(
+    ownerUserId: string,
+    req: Request,
+    tripId: string,
+    shareId: string,
+  ): Promise<void> {
+    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const share = await this.sharing.getShare(req, shareId);
+    if (
+      !share ||
+      share.resourceType !== "trip" ||
+      share.resourceId !== trip.id
+    ) {
+      throw new NotFoundException("Access grant not found for this trip");
+    }
+
+    await this.sharing.revokeShare(req, shareId);
+
+    this.notifyUser(share.granteeUserId, {
+      channels: ["browser", "ntfy"],
+      title: "Access removed",
+      body: `Your access to "${trip.name}" was removed.`,
+      contextKey: "vacations-access-revoked",
+      data: { tripId: trip.id },
+    });
+  }
+
   private assertNotLocked(trip: Trip): void {
     if (trip.status === "LOCKED") {
       throw new ConflictException(
@@ -324,6 +421,49 @@ export class TripsService {
       throw new ForbiddenException("Only the trip owner can do this");
     }
     return trip;
+  }
+
+  /**
+   * Fire-and-forget push to every trip member (owner + everyone nexus-sharing
+   * lists for this trip) except excludeUserId — used for events the whole
+   * group cares about (new proposal, lock/unlock). Never blocks or throws:
+   * a slow/down nexus-notifications or nexus-sharing must never delay or fail
+   * the action that triggered it.
+   */
+  private notifyAllMembers(
+    trip: Trip,
+    excludeUserId: string,
+    notification: Omit<OutgoingNotification, "recipientUserId">,
+  ): void {
+    this.sharing
+      .listMembers(trip.id)
+      .then((members) => {
+        const recipients = new Set<string>([
+          trip.createdBy,
+          ...members.map((m) => m.userId),
+        ]);
+        recipients.delete(excludeUserId);
+        for (const userId of recipients) {
+          this.notifyUser(userId, notification);
+        }
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Failed to list members for trip ${trip.id} notification fan-out: ${String(err)}`,
+        );
+      });
+  }
+
+  /** Fire-and-forget push to a single user — used for narrower, one-recipient events. */
+  private notifyUser(
+    userId: string,
+    notification: Omit<OutgoingNotification, "recipientUserId">,
+  ): void {
+    void this.notifications
+      .send({ recipientUserId: userId, ...notification })
+      .catch((err: unknown) => {
+        this.logger.warn(`Failed to notify ${userId}: ${String(err)}`);
+      });
   }
 
   private async getProposalOr404(tripId: string, proposalId: string) {

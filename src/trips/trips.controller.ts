@@ -34,6 +34,7 @@ const UUID =
 const TRIP_ID = `:tripId(${UUID})`;
 const PROPOSAL_ID = `:proposalId(${UUID})`;
 const COMMENT_ID = `:commentId(${UUID})`;
+const SHARE_ID = `:shareId(${UUID})`;
 
 @Controller("")
 @UseGuards(ForwardedIdentityGuard)
@@ -165,5 +166,25 @@ export class TripsController {
       proposalId,
       commentId,
     );
+  }
+
+  @Get(`${TRIP_ID}/access`)
+  listAccess(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.listAccess(identity, req, tripId);
+  }
+
+  @Delete(`${TRIP_ID}/access/${SHARE_ID}`)
+  @HttpCode(204)
+  revokeAccess(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("shareId") shareId: string,
+  ) {
+    return this.trips.revokeAccess(identity.userId, req, tripId, shareId);
   }
 }

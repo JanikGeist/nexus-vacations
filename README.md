@@ -18,6 +18,29 @@ creator is its owner (full access). Everyone else's access is a live
 - Revoking that share (`DELETE /api/sharing/shares/:id`) immediately revokes
   trip access — this service checks with nexus-sharing on every request from
   a non-owner (`src/sharing/sharing.client.ts`), it never caches membership.
+- To see or manage that access from this service instead of calling
+  nexus-sharing directly, use `GET /:id/access` (any member — lists everyone
+  with access) and `DELETE /:id/access/:shareId` (owner only — revokes and
+  notifies the removed member). These call nexus-sharing's
+  `DelegationGuard`-protected `GET /internal/shares` under the hood (service
+  token, not the caller's own session), since listing "everyone with access
+  to this trip" has to work regardless of which member is asking, not just
+  the owner.
+
+## Notifications
+
+Pushed through nexus-notifications (`src/notifications/`), fire-and-forget —
+a down/slow nexus-notifications or nexus-sharing never blocks or fails the
+action that triggered a notification:
+
+| Event | Recipients |
+|---|---|
+| New proposal | Every trip member and the owner, except the proposer |
+| New comment | The proposal's author only (not the whole trip — deliberately narrower, to avoid a comment thread paging everyone) |
+| Trip locked / unlocked | Every trip member (the owner is always the actor here) |
+| Access revoked | The removed member |
+| Vote cast | **None** — too frequent for a lightweight thumbs up/down |
+| Invitation (share created) | **None** — that happens entirely on nexus-sharing, outside this service's view |
 
 ## Trip settings (owner-configurable)
 
@@ -75,3 +98,10 @@ npm run start:dev
 Requires a running `nexus-sharing` (for authorization) and the shared
 `nexus-infra` MySQL instance — run both from `nexus-infra`'s
 `docker compose up -d`.
+
+**Deployment note:** `INTERNAL_JWT_SECRET` must be the same value in this
+service's `.env` and nexus-sharing's (same convention as every other
+delegation-JWT pair in this stack), and nexus-sharing's `ALLOWED_CALLERS`
+must include `nexus-vacations` — otherwise `GET /:id/access` and every
+notification fan-out will fail (logged, not thrown — see the notifications
+table above).

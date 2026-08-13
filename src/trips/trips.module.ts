@@ -4,9 +4,10 @@ import { TripsService } from "./trips.service";
 import { AuthzModule } from "../authz/authz.module";
 import { SharingModule } from "../sharing/sharing.module";
 import { FlightTimeModule } from "../flight-time/flight-time.module";
+import { NotificationsModule } from "../notifications/notifications.module";
 
 @Module({
-  imports: [AuthzModule, SharingModule, FlightTimeModule],
+  imports: [AuthzModule, SharingModule, FlightTimeModule, NotificationsModule],
   controllers: [TripsController],
   providers: [TripsService],
 })

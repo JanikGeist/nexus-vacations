@@ -9,7 +9,11 @@ import { TripsService } from "../../src/trips/trips.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { FlightTimeEstimator } from "../../src/flight-time/flight-time-estimator";
+import { NotificationsClient } from "../../src/notifications/notifications.client";
 import type { Identity } from "../../src/authz/identity";
+
+/** Flush the microtask queue so fire-and-forget notification chains settle. */
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const FLIGHT_ESTIMATE = {
   minutes: 180,
@@ -82,13 +86,17 @@ describe("TripsService", () => {
   let prisma: DeepMockProxy<PrismaService>;
   let sharing: DeepMockProxy<SharingClient>;
   let flightTime: DeepMockProxy<FlightTimeEstimator>;
+  let notifications: DeepMockProxy<NotificationsClient>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
     flightTime = mockDeep<FlightTimeEstimator>();
+    notifications = mockDeep<NotificationsClient>();
     flightTime.estimate.mockResolvedValue(FLIGHT_ESTIMATE);
-    service = new TripsService(prisma, sharing, flightTime);
+    sharing.listMembers.mockResolvedValue([]);
+    notifications.send.mockResolvedValue(undefined);
+    service = new TripsService(prisma, sharing, flightTime, notifications);
   });
 
   describe("createProposal", () => {
@@ -303,6 +311,215 @@ describe("TripsService", () => {
       await expect(
         service.deleteComment(owner, req, "trip-1", "proposal-1", "comment-1"),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe("notifications", () => {
+    it("notifies every member except the proposer on a new proposal", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+      prisma.proposal.count.mockResolvedValue(0);
+      prisma.proposal.create.mockResolvedValue(makeProposal() as never);
+      sharing.listMembers.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+        },
+        {
+          shareId: "share-2",
+          userId: "member-2",
+          username: "other",
+          write: false,
+        },
+      ]);
+
+      await service.createProposal(member, req, "trip-1", { lat: 1, lng: 2 });
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients.sort()).toEqual(["member-2", "owner-1"]);
+      expect(recipients).not.toContain("member-1"); // the proposer
+    });
+
+    it("notifies the proposal author (not the whole trip) on a new comment", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-2" }) as never,
+      );
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        body: "Nice!",
+      });
+      await flush();
+
+      expect(sharing.listMembers).not.toHaveBeenCalled();
+      expect(notifications.send).toHaveBeenCalledTimes(1);
+      expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
+        "member-2",
+      );
+    });
+
+    it("skips the comment notification when commenting on your own proposal", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-1" }) as never,
+      );
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        body: "Note to self",
+      });
+      await flush();
+
+      expect(notifications.send).not.toHaveBeenCalled();
+    });
+
+    it("notifies all members (not the owner) when a trip is locked", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        status: "LOCKED",
+      } as never);
+      sharing.listMembers.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+        },
+      ]);
+
+      await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients).toEqual(["member-1"]);
+    });
+
+    it("notifies all members when a trip is unlocked", async () => {
+      const trip = makeTrip({ status: "LOCKED" });
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        status: "PLANNING",
+      } as never);
+      sharing.listMembers.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+        },
+      ]);
+
+      await service.unlock("owner-1", "trip-1");
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients).toEqual(["member-1"]);
+    });
+
+    it("never lets a notifications-service failure break the triggering action", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.count.mockResolvedValue(0);
+      prisma.proposal.create.mockResolvedValue(makeProposal() as never);
+      sharing.listMembers.mockRejectedValue(new Error("nexus-sharing down"));
+
+      await expect(
+        service.createProposal(owner, req, "trip-1", { lat: 1, lng: 2 }),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe("access management", () => {
+    it("lets any member view the access roster", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      sharing.listMembers.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: false,
+        },
+      ]);
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      expect(result).toEqual([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: false,
+        },
+      ]);
+    });
+
+    it("denies viewing the access roster to a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(service.listAccess(member, req, "trip-1")).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it("lets the owner revoke a share belonging to the trip, and notifies the removed user", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.getShare.mockResolvedValue({
+        id: "share-1",
+        resourceType: "trip",
+        resourceId: "trip-1",
+        granteeUserId: "member-1",
+        granteeUsername: "member",
+      });
+
+      await service.revokeAccess("owner-1", req, "trip-1", "share-1");
+      await flush();
+
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
+      expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
+        "member-1",
+      );
+    });
+
+    it("denies revoking to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(
+        service.revokeAccess("member-1", req, "trip-1", "share-1"),
+      ).rejects.toThrow(ForbiddenException);
+      expect(sharing.revokeShare).not.toHaveBeenCalled();
+    });
+
+    it("404s when the share doesn't belong to this trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.getShare.mockResolvedValue({
+        id: "share-1",
+        resourceType: "trip",
+        resourceId: "some-other-trip",
+        granteeUserId: "member-1",
+        granteeUsername: "member",
+      });
+
+      await expect(
+        service.revokeAccess("owner-1", req, "trip-1", "share-1"),
+      ).rejects.toThrow(NotFoundException);
+      expect(sharing.revokeShare).not.toHaveBeenCalled();
     });
   });
 });
