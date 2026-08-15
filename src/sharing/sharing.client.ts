@@ -31,13 +31,24 @@ export interface ShareSummary {
   granteeUsername: string;
 }
 
-interface RawShare {
+/**
+ * The minimal projection both membership endpoints return — nexus-sharing
+ * deliberately withholds notification prefs, expiry and the share message.
+ */
+interface RawShareMember {
   id: string;
-  resourceType: string;
-  resourceId: string;
   granteeUserId: string;
   granteeUsername: string;
   permWrite: boolean;
+}
+
+function toMembers(shares: RawShareMember[]): TripMember[] {
+  return shares.map((s) => ({
+    shareId: s.id,
+    userId: s.granteeUserId,
+    username: s.granteeUsername,
+    write: s.permWrite,
+  }));
 }
 
 interface GrantedShare {
@@ -126,12 +137,41 @@ export class SharingClient {
   }
 
   /**
-   * Every active member of a trip, regardless of who's asking — used for
-   * notification fan-out and for the any-member-can-view access roster.
-   * Calls nexus-sharing's internal, DelegationGuard-protected endpoint with a
-   * signed service token rather than relaying a user's headers.
+   * The trip's members, authorised by the requesting user's own session.
+   * nexus-sharing enforces that the caller is themselves on the trip, so no
+   * service token is involved — preferred wherever a real user drives the
+   * request.
    */
-  async listMembers(tripId: string): Promise<TripMember[]> {
+  async listMembersAsUser(req: Request, tripId: string): Promise<TripMember[]> {
+    const url = new URL(`${SHARING_URL}/shares/members`);
+    url.searchParams.set("resourceType", "trip");
+    url.searchParams.set("resourceId", tripId);
+
+    const res = await fetch(url, {
+      headers: this.forwardedHeaders(req),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+
+    return toMembers((await res.json()) as RawShareMember[]);
+  }
+
+  /**
+   * The trip's members with no user in the request at all, via nexus-sharing's
+   * DelegationGuard-protected internal route.
+   *
+   * Reserved for the two cases that genuinely have no usable caller identity:
+   * notification fan-out (any member can trigger it, but it must reach
+   * everyone) and revoking a trip's shares on delete (which must also catch
+   * shares the deleting owner did not create). Anything a real user drives
+   * should use listMembersAsUser instead.
+   */
+  async listMembersAsService(tripId: string): Promise<TripMember[]> {
     const url = new URL(`${SHARING_URL}/internal/shares`);
     url.searchParams.set("resourceType", "trip");
     url.searchParams.set("resourceId", tripId);
@@ -147,13 +187,7 @@ export class SharingClient {
       );
     }
 
-    const shares = (await res.json()) as RawShare[];
-    return shares.map((s) => ({
-      shareId: s.id,
-      userId: s.granteeUserId,
-      username: s.granteeUsername,
-      write: s.permWrite,
-    }));
+    return toMembers((await res.json()) as RawShareMember[]);
   }
 
   /**

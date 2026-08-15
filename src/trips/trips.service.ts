@@ -111,7 +111,8 @@ export class TripsService {
 
     let members: TripMember[] = [];
     try {
-      members = await this.sharing.listMembers(trip.id);
+      // Service-level: must also catch shares this owner did not create.
+      members = await this.sharing.listMembersAsService(trip.id);
       for (const member of members) {
         await this.sharing.revokeShare(req, member.shareId);
       }
@@ -403,7 +404,9 @@ export class TripsService {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
-    return this.sharing.listMembers(trip.id);
+    // A real user is asking, so let nexus-sharing authorise it from their own
+    // session rather than spending a service token on it.
+    return this.sharing.listMembersAsUser(req, trip.id);
   }
 
   /**
@@ -488,7 +491,7 @@ export class TripsService {
     notification: Omit<OutgoingNotification, "recipientUserId">,
   ): void {
     this.sharing
-      .listMembers(trip.id)
+      .listMembersAsService(trip.id)
       .then((members) => {
         const recipients = new Set<string>([
           trip.createdBy,

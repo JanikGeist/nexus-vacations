@@ -94,7 +94,7 @@ describe("TripsService", () => {
     flightTime = mockDeep<FlightTimeEstimator>();
     notifications = mockDeep<NotificationsClient>();
     flightTime.estimate.mockResolvedValue(FLIGHT_ESTIMATE);
-    sharing.listMembers.mockResolvedValue([]);
+    sharing.listMembersAsService.mockResolvedValue([]);
     notifications.send.mockResolvedValue(undefined);
     service = new TripsService(prisma, sharing, flightTime, notifications);
   });
@@ -320,7 +320,7 @@ describe("TripsService", () => {
       sharing.checkAccess.mockResolvedValue({ read: true, write: true });
       prisma.proposal.count.mockResolvedValue(0);
       prisma.proposal.create.mockResolvedValue(makeProposal() as never);
-      sharing.listMembers.mockResolvedValue([
+      sharing.listMembersAsService.mockResolvedValue([
         {
           shareId: "share-1",
           userId: "member-1",
@@ -358,7 +358,7 @@ describe("TripsService", () => {
       });
       await flush();
 
-      expect(sharing.listMembers).not.toHaveBeenCalled();
+      expect(sharing.listMembersAsService).not.toHaveBeenCalled();
       expect(notifications.send).toHaveBeenCalledTimes(1);
       expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
         "member-2",
@@ -389,7 +389,7 @@ describe("TripsService", () => {
         ...trip,
         status: "LOCKED",
       } as never);
-      sharing.listMembers.mockResolvedValue([
+      sharing.listMembersAsService.mockResolvedValue([
         {
           shareId: "share-1",
           userId: "member-1",
@@ -414,7 +414,7 @@ describe("TripsService", () => {
         ...trip,
         status: "PLANNING",
       } as never);
-      sharing.listMembers.mockResolvedValue([
+      sharing.listMembersAsService.mockResolvedValue([
         {
           shareId: "share-1",
           userId: "member-1",
@@ -436,7 +436,9 @@ describe("TripsService", () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       prisma.proposal.count.mockResolvedValue(0);
       prisma.proposal.create.mockResolvedValue(makeProposal() as never);
-      sharing.listMembers.mockRejectedValue(new Error("nexus-sharing down"));
+      sharing.listMembersAsService.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
 
       await expect(
         service.createProposal(owner, req, "trip-1", { lat: 1, lng: 2 }),
@@ -475,7 +477,7 @@ describe("TripsService", () => {
 
     it("revokes every share before deleting, so no dangling grants remain", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-      sharing.listMembers.mockResolvedValue([
+      sharing.listMembersAsService.mockResolvedValue([
         {
           shareId: "share-1",
           userId: "member-1",
@@ -507,7 +509,9 @@ describe("TripsService", () => {
 
     it("still deletes the trip when nexus-sharing is unreachable", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-      sharing.listMembers.mockRejectedValue(new Error("nexus-sharing down"));
+      sharing.listMembersAsService.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
 
       await expect(
         service.delete("owner-1", req, "trip-1"),
@@ -526,10 +530,10 @@ describe("TripsService", () => {
   });
 
   describe("access management", () => {
-    it("lets any member view the access roster", async () => {
+    it("lets any member view the access roster, authorised by their own session", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue({ read: true, write: false });
-      sharing.listMembers.mockResolvedValue([
+      sharing.listMembersAsUser.mockResolvedValue([
         {
           shareId: "share-1",
           userId: "member-1",
@@ -548,6 +552,10 @@ describe("TripsService", () => {
           write: false,
         },
       ]);
+      // The roster must not burn a service token — nexus-sharing authorises it
+      // from the caller's relayed identity instead.
+      expect(sharing.listMembersAsUser).toHaveBeenCalledWith(req, "trip-1");
+      expect(sharing.listMembersAsService).not.toHaveBeenCalled();
     });
 
     it("denies viewing the access roster to a non-member", async () => {
