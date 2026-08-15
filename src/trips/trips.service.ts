@@ -17,6 +17,7 @@ import {
 } from "../notifications/notifications.client";
 import type { Identity } from "../authz/identity";
 import type { CreateTripDto } from "./dto/create-trip.dto";
+import type { UpdateTripDto } from "./dto/update-trip.dto";
 import type { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import type { CreateProposalDto } from "./dto/create-proposal.dto";
 import type { CastVoteDto } from "./dto/cast-vote.dto";
@@ -80,6 +81,57 @@ export class TripsService {
         proposals.map((p) => this.mapProposal(p, trip, identity.userId)),
       ),
     };
+  }
+
+  async rename(
+    ownerUserId: string,
+    tripId: string,
+    dto: UpdateTripDto,
+  ): Promise<Trip> {
+    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    return this.prisma.trip.update({
+      where: { id: trip.id },
+      data: { name: dto.name },
+    });
+  }
+
+  /**
+   * Owner only. Proposals/votes/comments cascade via the schema, but the trip's
+   * Share rows live in nexus-sharing and would be left dangling — a removed
+   * member's GET /shares/granted would still return this trip forever. So the
+   * shares are revoked first (best-effort: a nexus-sharing hiccup must not
+   * block deleting your own trip), then members are told the trip is gone.
+   */
+  async delete(
+    ownerUserId: string,
+    req: Request,
+    tripId: string,
+  ): Promise<void> {
+    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+
+    let members: TripMember[] = [];
+    try {
+      members = await this.sharing.listMembers(trip.id);
+      for (const member of members) {
+        await this.sharing.revokeShare(req, member.shareId);
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to revoke shares while deleting trip ${trip.id}: ${String(err)}`,
+      );
+    }
+
+    await this.prisma.trip.delete({ where: { id: trip.id } });
+
+    for (const member of members) {
+      this.notifyUser(member.userId, {
+        channels: ["browser", "ntfy"],
+        title: "Trip deleted",
+        body: `"${trip.name}" was deleted by its owner.`,
+        contextKey: "vacations-trip-deleted",
+        data: { tripId: trip.id },
+      });
+    }
   }
 
   async updateSettings(

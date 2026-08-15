@@ -57,6 +57,15 @@ records the winning proposal. While locked, no new proposals or votes are
 accepted (comments are still allowed — see below). `POST /:id/unlock`
 reopens it.
 
+## Renaming and deleting
+
+`PATCH /:id { name }` and `DELETE /:id`, both owner-only. Deleting cascades to
+the trip's proposals, votes and comments via the schema — and first revokes the
+trip's `Share` rows in nexus-sharing, so removed members don't keep a dangling
+grant that `GET /shares/granted` would otherwise return forever. Share
+revocation is best-effort: if nexus-sharing is unreachable the trip is still
+deleted (logged, not thrown).
+
 ## Estimated flight time from Germany
 
 Every proposal in `GET /:id` includes a `flightTimeFromGermany` estimate —

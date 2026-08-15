@@ -444,6 +444,87 @@ describe("TripsService", () => {
     });
   });
 
+  describe("rename / delete", () => {
+    it("lets the owner rename a trip", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        name: "Winter trip",
+      } as never);
+
+      const result = await service.rename("owner-1", "trip-1", {
+        name: "Winter trip",
+      });
+
+      expect(result.name).toBe("Winter trip");
+      expect(prisma.trip.update).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+        data: { name: "Winter trip" },
+      });
+    });
+
+    it("denies renaming to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(
+        service.rename("member-1", "trip-1", { name: "Hijacked" }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
+    it("revokes every share before deleting, so no dangling grants remain", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembers.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+        },
+        {
+          shareId: "share-2",
+          userId: "member-2",
+          username: "other",
+          write: false,
+        },
+      ]);
+
+      await service.delete("owner-1", req, "trip-1");
+      await flush();
+
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-2");
+      expect(prisma.trip.delete).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+      });
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients.sort()).toEqual(["member-1", "member-2"]);
+    });
+
+    it("still deletes the trip when nexus-sharing is unreachable", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembers.mockRejectedValue(new Error("nexus-sharing down"));
+
+      await expect(
+        service.delete("owner-1", req, "trip-1"),
+      ).resolves.toBeUndefined();
+      expect(prisma.trip.delete).toHaveBeenCalled();
+    });
+
+    it("denies deleting to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(service.delete("member-1", req, "trip-1")).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.trip.delete).not.toHaveBeenCalled();
+    });
+  });
+
   describe("access management", () => {
     it("lets any member view the access roster", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);

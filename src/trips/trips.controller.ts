@@ -17,6 +17,7 @@ import { CurrentIdentity } from "../authz/identity.decorator";
 import type { Identity } from "../authz/identity";
 import { TripsService } from "./trips.service";
 import { CreateTripDto } from "./dto/create-trip.dto";
+import { UpdateTripDto } from "./dto/update-trip.dto";
 import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import { CreateProposalDto } from "./dto/create-proposal.dto";
 import { CastVoteDto } from "./dto/cast-vote.dto";
@@ -58,6 +59,25 @@ export class TripsController {
     @Param("tripId") tripId: string,
   ) {
     return this.trips.get(identity, req, tripId);
+  }
+
+  @Patch(TRIP_ID)
+  rename(
+    @CurrentIdentity() identity: Identity,
+    @Param("tripId") tripId: string,
+    @Body() dto: UpdateTripDto,
+  ) {
+    return this.trips.rename(identity.userId, tripId, dto);
+  }
+
+  @Delete(TRIP_ID)
+  @HttpCode(204)
+  deleteTrip(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.delete(identity.userId, req, tripId);
   }
 
   @Patch(`${TRIP_ID}/settings`)
