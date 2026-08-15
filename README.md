@@ -21,11 +21,15 @@ creator is its owner (full access). Everyone else's access is a live
 - To see or manage that access from this service instead of calling
   nexus-sharing directly, use `GET /:id/access` (any member — lists everyone
   with access) and `DELETE /:id/access/:shareId` (owner only — revokes and
-  notifies the removed member). These call nexus-sharing's
-  `DelegationGuard`-protected `GET /internal/shares` under the hood (service
-  token, not the caller's own session), since listing "everyone with access
-  to this trip" has to work regardless of which member is asking, not just
-  the owner.
+  notifies the removed member).
+
+The roster is authorised by **your own session**: nexus-sharing's
+`GET /shares/members` lets any grantee of a collaborative resource list the
+other grantees, so no service token is involved. A delegation token is used
+only where there is genuinely no caller identity to authorise with — the
+notification fan-out (any member triggers it, but it has to reach everyone)
+and revoking a trip's shares when it is deleted (which must also catch shares
+the deleting owner did not create).
 
 ## Notifications
 
