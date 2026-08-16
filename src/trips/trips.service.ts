@@ -30,6 +30,19 @@ export interface Access {
   write: boolean;
 }
 
+/** Just enough of the winning proposal to name it on a trip card. */
+export interface LockedProposalSummary {
+  id: string;
+  label: string | null;
+  lat: number;
+  lng: number;
+}
+
+export interface TripListItem extends Trip {
+  /** Null unless the trip is locked; the destination that was chosen. */
+  lockedProposal: LockedProposalSummary | null;
+}
+
 const proposalInclude = {
   votes: true,
   _count: { select: { comments: true } },
@@ -57,12 +70,35 @@ export class TripsService {
   }
 
   /** Owned trips union trips nexus-sharing has granted this user access to. */
-  async list(userId: string, req: Request): Promise<Trip[]> {
+  async list(userId: string, req: Request): Promise<TripListItem[]> {
     const grantedIds = await this.sharing.listGrantedTripIds(req);
-    return this.prisma.trip.findMany({
+    const trips = await this.prisma.trip.findMany({
       where: { OR: [{ createdBy: userId }, { id: { in: grantedIds } }] },
       orderBy: { createdAt: "desc" },
     });
+
+    // A decided trip should say what was decided, not just that it was. The
+    // winning proposal is resolved here rather than by the client, which would
+    // otherwise need one detail request per locked trip to render the list.
+    // One extra query covers them all.
+    const lockedIds = trips
+      .map((t) => t.lockedProposalId)
+      .filter((id): id is string => id !== null);
+
+    const winners = lockedIds.length
+      ? await this.prisma.proposal.findMany({
+          where: { id: { in: lockedIds } },
+          select: { id: true, label: true, lat: true, lng: true },
+        })
+      : [];
+    const byId = new Map(winners.map((p) => [p.id, p]));
+
+    return trips.map((trip) => ({
+      ...trip,
+      lockedProposal: trip.lockedProposalId
+        ? (byId.get(trip.lockedProposalId) ?? null)
+        : null,
+    }));
   }
 
   async get(identity: Identity, req: Request, tripId: string) {

@@ -460,6 +460,68 @@ describe("TripsService", () => {
     });
   });
 
+  describe("list — decided trips name their destination", () => {
+    it("attaches the winning proposal to a locked trip", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ id: "t-1", status: "LOCKED", lockedProposalId: "p-1" }),
+        makeTrip({ id: "t-2" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([
+        { id: "p-1", label: "Lisbon", lat: 38.72, lng: -9.14 },
+      ] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(result[0]?.lockedProposal).toEqual({
+        id: "p-1",
+        label: "Lisbon",
+        lat: 38.72,
+        lng: -9.14,
+      });
+      // A trip still being planned has no destination to show.
+      expect(result[1]?.lockedProposal).toBeNull();
+    });
+
+    it("resolves every winner in one query, not one per trip", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ id: "t-1", status: "LOCKED", lockedProposalId: "p-1" }),
+        makeTrip({ id: "t-2", status: "LOCKED", lockedProposalId: "p-2" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([
+        { id: "p-1", label: "Lisbon", lat: 1, lng: 2 },
+        { id: "p-2", label: null, lat: 3, lng: 4 },
+      ] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(prisma.proposal.findMany).toHaveBeenCalledTimes(1);
+      expect(result.map((t) => t.lockedProposal?.id)).toEqual(["p-1", "p-2"]);
+    });
+
+    it("skips the extra query when nothing is locked", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([makeTrip()] as never);
+
+      await service.list("owner-1", req);
+
+      expect(prisma.proposal.findMany).not.toHaveBeenCalled();
+    });
+
+    it("survives a locked proposal that no longer exists", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ status: "LOCKED", lockedProposalId: "gone" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(result[0]?.lockedProposal).toBeNull();
+    });
+  });
+
   describe("rename / delete", () => {
     it("lets the owner rename a trip", async () => {
       const trip = makeTrip();
