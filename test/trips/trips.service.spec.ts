@@ -10,6 +10,7 @@ import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { FlightTimeEstimator } from "../../src/flight-time/flight-time-estimator";
 import { NotificationsClient } from "../../src/notifications/notifications.client";
+import { UserClient } from "../../src/user/user.client";
 import type { Identity } from "../../src/authz/identity";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
@@ -87,16 +88,25 @@ describe("TripsService", () => {
   let sharing: DeepMockProxy<SharingClient>;
   let flightTime: DeepMockProxy<FlightTimeEstimator>;
   let notifications: DeepMockProxy<NotificationsClient>;
+  let users: DeepMockProxy<UserClient>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
     flightTime = mockDeep<FlightTimeEstimator>();
     notifications = mockDeep<NotificationsClient>();
+    users = mockDeep<UserClient>();
+    users.findUsername.mockResolvedValue("owner");
     flightTime.estimate.mockResolvedValue(FLIGHT_ESTIMATE);
     sharing.listMembersAsService.mockResolvedValue([]);
     notifications.send.mockResolvedValue(undefined);
-    service = new TripsService(prisma, sharing, flightTime, notifications);
+    service = new TripsService(
+      prisma,
+      sharing,
+      flightTime,
+      notifications,
+      users,
+    );
   });
 
   describe("createProposal", () => {
@@ -326,12 +336,14 @@ describe("TripsService", () => {
           userId: "member-1",
           username: "member",
           write: true,
+          owner: false,
         },
         {
           shareId: "share-2",
           userId: "member-2",
           username: "other",
           write: false,
+          owner: false,
         },
       ]);
 
@@ -395,6 +407,7 @@ describe("TripsService", () => {
           userId: "member-1",
           username: "member",
           write: true,
+          owner: false,
         },
       ]);
 
@@ -420,6 +433,7 @@ describe("TripsService", () => {
           userId: "member-1",
           username: "member",
           write: true,
+          owner: false,
         },
       ]);
 
@@ -483,12 +497,14 @@ describe("TripsService", () => {
           userId: "member-1",
           username: "member",
           write: true,
+          owner: false,
         },
         {
           shareId: "share-2",
           userId: "member-2",
           username: "other",
           write: false,
+          owner: false,
         },
       ]);
 
@@ -539,23 +555,78 @@ describe("TripsService", () => {
           userId: "member-1",
           username: "member",
           write: false,
+          owner: false,
         },
       ]);
 
+      users.findUsername.mockResolvedValue("owner");
+
       const result = await service.listAccess(member, req, "trip-1");
 
+      // The owner leads the roster: they always have access but hold no share,
+      // so nexus-sharing alone can never report them.
       expect(result).toEqual([
+        {
+          shareId: null,
+          userId: "owner-1",
+          username: "owner",
+          write: true,
+          owner: true,
+        },
         {
           shareId: "share-1",
           userId: "member-1",
           username: "member",
           write: false,
+          owner: false,
         },
       ]);
       // The roster must not burn a service token — nexus-sharing authorises it
       // from the caller's relayed identity instead.
       expect(sharing.listMembersAsUser).toHaveBeenCalledWith(req, "trip-1");
       expect(sharing.listMembersAsService).not.toHaveBeenCalled();
+    });
+
+    it("uses the caller's own name for the owner without a lookup", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembersAsUser.mockResolvedValue([]);
+
+      const result = await service.listAccess(owner, req, "trip-1");
+
+      expect(result[0]).toMatchObject({ username: "owner", owner: true });
+      expect(users.findUsername).not.toHaveBeenCalled();
+    });
+
+    it("still lists the owner when their name cannot be resolved", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      sharing.listMembersAsUser.mockResolvedValue([]);
+      users.findUsername.mockResolvedValue(null);
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({ userId: "owner-1", owner: true });
+    });
+
+    it("does not list the owner twice if the trip was shared back to them", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      users.findUsername.mockResolvedValue("owner");
+      sharing.listMembersAsUser.mockResolvedValue([
+        {
+          shareId: "share-x",
+          userId: "owner-1",
+          username: "owner",
+          write: true,
+          owner: false,
+        },
+      ]);
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.owner).toBe(true);
     });
 
     it("denies viewing the access roster to a non-member", async () => {

@@ -10,6 +10,7 @@ import type { Request } from "express";
 import type { Comment, Prisma, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
+import { UserClient } from "../user/user.client";
 import { FlightTimeEstimator } from "../flight-time/flight-time-estimator";
 import {
   NotificationsClient,
@@ -46,6 +47,7 @@ export class TripsService {
     private readonly sharing: SharingClient,
     private readonly flightTime: FlightTimeEstimator,
     private readonly notifications: NotificationsClient,
+    private readonly users: UserClient,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -114,7 +116,9 @@ export class TripsService {
       // Service-level: must also catch shares this owner did not create.
       members = await this.sharing.listMembersAsService(trip.id);
       for (const member of members) {
-        await this.sharing.revokeShare(req, member.shareId);
+        // Only share-backed members can be revoked; an owner entry carries no
+        // shareId because ownership is not a grant.
+        if (member.shareId) await this.sharing.revokeShare(req, member.shareId);
       }
     } catch (err: unknown) {
       this.logger.warn(
@@ -404,9 +408,31 @@ export class TripsService {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
+
     // A real user is asking, so let nexus-sharing authorise it from their own
     // session rather than spending a service token on it.
-    return this.sharing.listMembersAsUser(req, trip.id);
+    const shared = await this.sharing.listMembersAsUser(req, trip.id);
+
+    // The owner holds no Share — they are the creator — so nexus-sharing never
+    // lists them. A "who has access" roster that omits the one person who
+    // always has it is simply wrong, so they are added here. Their name has to
+    // come from nexus-user: there is no share row carrying it.
+    const ownerUsername =
+      trip.createdBy === identity.userId && identity.username
+        ? identity.username
+        : await this.users.findUsername(trip.createdBy);
+
+    const owner: TripMember = {
+      shareId: null, // nothing to revoke — ownership is not a grant
+      userId: trip.createdBy,
+      username: ownerUsername ?? "Unknown user",
+      write: true,
+      owner: true,
+    };
+
+    // Guard against a trip that was also shared back to its own owner, which
+    // would otherwise list them twice.
+    return [owner, ...shared.filter((m) => m.userId !== trip.createdBy)];
   }
 
   /**

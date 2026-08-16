@@ -17,10 +17,12 @@ export interface SharePermissions {
 }
 
 export interface TripMember {
-  shareId: string;
+  /** Null for the trip's owner, who holds no share and so cannot be revoked. */
+  shareId: string | null;
   userId: string;
   username: string;
   write: boolean;
+  owner: boolean;
 }
 
 export interface ShareSummary {
@@ -48,6 +50,7 @@ function toMembers(shares: RawShareMember[]): TripMember[] {
     userId: s.granteeUserId,
     username: s.granteeUsername,
     write: s.permWrite,
+    owner: false,
   }));
 }
 
