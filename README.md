@@ -70,19 +70,52 @@ grant that `GET /shares/granted` would otherwise return forever. Share
 revocation is best-effort: if nexus-sharing is unreachable the trip is still
 deleted (logged, not thrown).
 
-## Estimated flight time from Germany
+## Destination info: distance, nearest airport, and a flight-search link
 
-Every proposal in `GET /:id` includes a `flightTimeFromGermany` estimate —
-great-circle distance from Hamburg Airport (HAM) converted to a duration via
-an assumed cruise speed plus fixed ground overhead. It is **not** a real
-scheduled flight (no airline/route/schedule data involved); the response
-always carries `estimated: true` and a `note` spelling that out, plus the
-origin it was measured from.
+This service does not estimate or look up flight times or prices — both need
+either a made-up model or a paid schedule feed, and neither belongs here (see
+`src/destinations/`). Instead, every proposal in `GET /:id` carries a
+`destination` object built entirely from **bundled, offline geography**:
 
-This is intentionally behind the `FlightTimeEstimator` abstraction
-(`src/flight-time/flight-time-estimator.ts`) so a real flight-search API can
-be swapped in later — implement the interface, rebind it in
-`flight-time.module.ts`, and nothing in `TripsService` changes.
+- `country` — which country the pin falls in (point-in-polygon against a
+  bundled Natural Earth boundary set, falling back to the nearest
+  scheduled-service airport's country for a coastal miss or a small island
+  the boundary data under-represents).
+- `airport` — the nearest airport with real scheduled service, and how far it
+  is from the actual pin (upgraded away from a tiny airstrip to a nearby
+  larger airport when one exists — see `DestinationsService`).
+- `distanceKm` — great-circle distance from the trip's departure country's
+  closest large airport to the pin. `null` whenever there's no effective
+  departure country (see below) or that country has no large/medium airport
+  to measure from.
+- `measuredFrom` — which origin airport `distanceKm` was measured from, so
+  the number is explainable rather than a bare figure.
+- `searchUrl` — a deep link to an external flight-search provider
+  (Skyscanner by default), country to country, so pricing/booking/exact
+  itineraries are answered by something that actually has that data. `null`
+  unless both a departure and a resolved destination country are known.
+
+No network call, account, API key, or quota is involved — the airport and
+country datasets are generated once at development time
+(`npm run build:airports`, `npm run build:countries`; see `scripts/`) from
+[OurAirports](https://ourairports.com/data/) (public domain) and
+[Natural Earth](https://www.naturalearthdata.com/) via the `world-atlas` /
+`world-countries` / `airport-data-js` npm packages, then committed to
+`src/destinations/*.generated.json` and loaded once at boot.
+
+### Departure country
+
+`Trip.originCountry` (ISO 3166-1 alpha-2, e.g. `"DE"`) is owner-set via
+`PATCH /:id/settings`, and is nullable — with no departure country set,
+proposals show country and nearest-airport info but no distance and no
+search link.
+
+Any member can temporarily view the trip as if departing from a different
+country: `GET /:id?origin=<CODE>` recomputes every proposal's `distanceKm`,
+`measuredFrom`, and `searchUrl` for that country, without touching the
+trip's stored value. The response's `originOverridden` flag says whether the
+current view reflects an override; `originCountry` is always the stored
+value and `effectiveOriginCountry` is whichever one was actually used.
 
 ## Comments
 

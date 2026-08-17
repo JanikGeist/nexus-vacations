@@ -11,7 +11,11 @@ import type { Comment, Prisma, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
-import { FlightTimeEstimator } from "../flight-time/flight-time-estimator";
+import { DestinationsService } from "../destinations/destinations.service";
+import {
+  isKnownCountryCode,
+  countryByCode,
+} from "../destinations/country-index";
 import {
   NotificationsClient,
   type OutgoingNotification,
@@ -58,7 +62,7 @@ export class TripsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sharing: SharingClient,
-    private readonly flightTime: FlightTimeEstimator,
+    private readonly destinations: DestinationsService,
     private readonly notifications: NotificationsClient,
     private readonly users: UserClient,
   ) {}
@@ -101,7 +105,24 @@ export class TripsService {
     }));
   }
 
-  async get(identity: Identity, req: Request, tripId: string) {
+  /**
+   * `originOverride` is a per-request, per-viewer substitute for the trip's
+   * stored departure country ("view departures from my country too" —
+   * nothing is written back). Undefined means no override was requested;
+   * a country code that isn't in the bundled dataset is rejected outright
+   * rather than silently falling through to the stored value, since that
+   * would hide a typo as "override had no effect".
+   */
+  async get(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    originOverride?: string,
+  ) {
+    if (originOverride !== undefined && !isKnownCountryCode(originOverride)) {
+      throw new BadRequestException(`Unknown country code: ${originOverride}`);
+    }
+
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
@@ -112,11 +133,20 @@ export class TripsService {
       orderBy: { createdAt: "asc" },
     });
 
+    const effectiveOriginCode = originOverride ?? trip.originCountry ?? null;
+
     return {
       ...trip,
+      originCountry: trip.originCountry
+        ? countryByCode(trip.originCountry)
+        : null,
+      effectiveOriginCountry: effectiveOriginCode
+        ? countryByCode(effectiveOriginCode)
+        : null,
+      originOverridden: originOverride !== undefined,
       myAccess: access,
-      proposals: await Promise.all(
-        proposals.map((p) => this.mapProposal(p, trip, identity.userId)),
+      proposals: proposals.map((p) =>
+        this.mapProposal(p, trip, identity.userId, effectiveOriginCode),
       ),
     };
   }
@@ -189,6 +219,11 @@ export class TripsService {
           : {}),
         ...(dto.anonymousVoting !== undefined
           ? { anonymousVoting: dto.anonymousVoting }
+          : {}),
+        // dto.originCountry validated against the bundled country dataset by
+        // @IsIn(KNOWN_COUNTRY_CODES) on the DTO — nothing further to check here.
+        ...(dto.originCountry !== undefined
+          ? { originCountry: dto.originCountry }
           : {}),
       },
     });
@@ -285,7 +320,12 @@ export class TripsService {
       data: { tripId: trip.id, proposalId: proposal.id },
     });
 
-    return this.mapProposal(proposal, trip, identity.userId);
+    return this.mapProposal(
+      proposal,
+      trip,
+      identity.userId,
+      trip.originCountry,
+    );
   }
 
   async deleteProposal(
@@ -595,20 +635,24 @@ export class TripsService {
 
   /**
    * Always includes vote counts, the requester's own vote, comment count, and
-   * an estimated flight time from Germany. The per-voter breakdown
-   * (userId/username per vote) is only included when the trip has anonymous
-   * voting turned off.
+   * the destination's distance/airport/search-link info (see
+   * DestinationsService.describe — fully synchronous, no I/O, so this stays
+   * safe to call once per proposal on every trip load). The per-voter
+   * breakdown (userId/username per vote) is only included when the trip has
+   * anonymous voting turned off.
    */
-  private async mapProposal(
+  private mapProposal(
     proposal: ProposalRow,
     trip: Trip,
     requestingUserId: string,
+    effectiveOriginCode: string | null,
   ) {
     const upvotes = proposal.votes.filter((v) => v.value === "UP").length;
     const downvotes = proposal.votes.filter((v) => v.value === "DOWN").length;
     const myVote =
       proposal.votes.find((v) => v.userId === requestingUserId)?.value ?? null;
-    const flightTimeFromGermany = await this.flightTime.estimate(
+    const destination = this.destinations.describe(
+      effectiveOriginCode,
       proposal.lat,
       proposal.lng,
     );
@@ -620,7 +664,7 @@ export class TripsService {
       downvotes,
       myVote,
       commentCount: _count.comments,
-      flightTimeFromGermany,
+      destination,
       ...(trip.anonymousVoting
         ? {}
         : {
