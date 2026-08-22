@@ -4,6 +4,7 @@ import { TripsService } from "./trips.service";
 import { AuthzModule } from "../authz/authz.module";
 import { SharingModule } from "../sharing/sharing.module";
 import { DestinationsModule } from "../destinations/destinations.module";
+import { GeocodingModule } from "../geocoding/geocoding.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { UserModule } from "../user/user.module";
 
@@ -12,6 +13,7 @@ import { UserModule } from "../user/user.module";
     AuthzModule,
     SharingModule,
     DestinationsModule,
+    GeocodingModule,
     NotificationsModule,
     UserModule,
   ],
