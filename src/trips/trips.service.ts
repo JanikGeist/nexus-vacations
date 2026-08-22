@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { Request } from "express";
-import type { Comment, Prisma, Trip } from "@prisma/client";
+import type { Prisma, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
@@ -28,6 +28,7 @@ import type { CreateProposalDto } from "./dto/create-proposal.dto";
 import type { CastVoteDto } from "./dto/cast-vote.dto";
 import type { LockTripDto } from "./dto/lock-trip.dto";
 import type { CreateCommentDto } from "./dto/create-comment.dto";
+import { FilesClient, type FileStream } from "../files/files.client";
 
 export interface Access {
   owner: boolean;
@@ -45,6 +46,43 @@ export interface LockedProposalSummary {
 export interface TripListItem extends Trip {
   /** Null unless the trip is locked; the destination that was chosen. */
   lockedProposal: LockedProposalSummary | null;
+}
+
+const commentInclude = {
+  attachments: { orderBy: { position: "asc" } },
+} satisfies Prisma.CommentInclude;
+type CommentRow = Prisma.CommentGetPayload<{ include: typeof commentInclude }>;
+
+/**
+ * An attachment as the browser sees it. The nexus-files id is deliberately not
+ * part of this shape: the file belongs to whoever posted it and only they can
+ * fetch it from nexus-files directly, so the id would be useless to everyone
+ * else and misleading to hand out. `url` points back at this service, which is
+ * where trip membership is checked.
+ */
+export interface CommentAttachmentView {
+  id: string;
+  filename: string;
+  contentType: string;
+  url: string;
+}
+
+export interface CommentView {
+  id: string;
+  proposalId: string;
+  userId: string;
+  username: string;
+  body: string;
+  createdAt: Date;
+  attachments: CommentAttachmentView[];
+}
+
+/** An attachment's bytes plus the name to serve them under. */
+export type AttachmentContent = FileStream & { filename: string };
+
+/** What a photo-only comment says in a push notification. */
+function photoSummary(count: number): string {
+  return count === 1 ? "📷 Photo" : `📷 ${count} photos`;
 }
 
 const proposalInclude = {
@@ -65,6 +103,7 @@ export class TripsService {
     private readonly destinations: DestinationsService,
     private readonly notifications: NotificationsClient,
     private readonly users: UserClient,
+    private readonly files: FilesClient,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -402,19 +441,35 @@ export class TripsService {
     tripId: string,
     proposalId: string,
     dto: CreateCommentDto,
-  ): Promise<Comment> {
+  ): Promise<CommentView> {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
     const proposal = await this.getProposalOr404(tripId, proposalId);
+
+    const body = dto.body?.trim() ?? "";
+    // The same image picked twice is one attachment, not two.
+    const fileIds = [...new Set(dto.photoFileIds ?? [])];
+    if (!body && fileIds.length === 0) {
+      throw new BadRequestException(
+        "A comment needs text or at least one photo",
+      );
+    }
+
+    const attachments = await this.describeAttachments(
+      identity.userId,
+      fileIds,
+    );
 
     const comment = await this.prisma.comment.create({
       data: {
         proposalId,
         userId: identity.userId,
         username: identity.username || identity.userId,
-        body: dto.body,
+        body,
+        attachments: { create: attachments },
       },
+      include: commentInclude,
     });
 
     // Narrower than proposals/locks: only the proposal's author is notified,
@@ -423,13 +478,59 @@ export class TripsService {
       this.notifyUser(proposal.createdBy, {
         channels: ["browser", "ntfy"],
         title: `New comment on your proposal in ${trip.name}`,
-        body: `${identity.username || identity.userId}: ${dto.body.slice(0, 200)}`,
+        body: `${identity.username || identity.userId}: ${body ? body.slice(0, 200) : photoSummary(attachments.length)}`,
         contextKey: "vacations-comment-added",
         data: { tripId: trip.id, proposalId, commentId: comment.id },
       });
     }
 
-    return comment;
+    return this.toCommentView(tripId, comment);
+  }
+
+  /**
+   * Turns client-supplied file ids into rows safe to store.
+   *
+   * The ids arrive from the browser, which uploaded the images to nexus-files
+   * itself, so the ownership check is the whole security story here: without
+   * it any member could attach an id they guessed and this service would
+   * happily stream someone else's private file to the entire trip.
+   */
+  private async describeAttachments(
+    userId: string,
+    fileIds: string[],
+  ): Promise<
+    {
+      fileId: string;
+      filename: string;
+      contentType: string;
+      position: number;
+    }[]
+  > {
+    const described = await Promise.all(
+      fileIds.map((fileId) => this.files.describe(fileId)),
+    );
+
+    const rows = [];
+    for (const [position, file] of described.entries()) {
+      if (!file) {
+        throw new BadRequestException("Attached file does not exist");
+      }
+      if (file.ownerUserId !== userId) {
+        throw new ForbiddenException("You can only attach files you uploaded");
+      }
+      if (!file.contentType.startsWith("image/")) {
+        throw new BadRequestException(
+          "Only images can be attached to a comment",
+        );
+      }
+      rows.push({
+        fileId: fileIds[position] as string,
+        filename: file.filename.slice(0, 255),
+        contentType: file.contentType.slice(0, 100),
+        position,
+      });
+    }
+    return rows;
   }
 
   async listComments(
@@ -437,16 +538,82 @@ export class TripsService {
     req: Request,
     tripId: string,
     proposalId: string,
-  ): Promise<Comment[]> {
+  ): Promise<CommentView[]> {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
     await this.getProposalOr404(tripId, proposalId);
 
-    return this.prisma.comment.findMany({
+    const comments = await this.prisma.comment.findMany({
       where: { proposalId },
       orderBy: { createdAt: "asc" },
+      include: commentInclude,
     });
+
+    return comments.map((comment) => this.toCommentView(tripId, comment));
+  }
+
+  /**
+   * Streams one attachment's bytes to a trip member.
+   *
+   * nexus-files scopes a file to its owner, so every member other than the
+   * one who posted the image is refused there — this route exists to answer
+   * the question nexus-files cannot: whether the caller is in the trip the
+   * image was posted to. It is also where a revoked share stops working, which
+   * is why the response is only cached briefly.
+   */
+  async streamAttachment(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+    commentId: string,
+    attachmentId: string,
+  ): Promise<AttachmentContent> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    await this.getProposalOr404(tripId, proposalId);
+
+    const attachment = await this.prisma.commentAttachment.findUnique({
+      where: { id: attachmentId },
+      include: { comment: { select: { proposalId: true } } },
+    });
+    // Every id in the path has to line up. Checking only the attachment id
+    // would let a member of one trip read an attachment from another by
+    // pasting it into their own trip's URL.
+    if (
+      !attachment ||
+      attachment.commentId !== commentId ||
+      attachment.comment.proposalId !== proposalId
+    ) {
+      throw new NotFoundException("Attachment not found");
+    }
+
+    const content = await this.files.stream(attachment.fileId);
+    // The uploader can delete the image from their own drive at any time; the
+    // thread it was posted in has to survive that, so the caller gets a 404 to
+    // render a placeholder for rather than an error that breaks the thread.
+    if (!content) {
+      throw new NotFoundException("Attachment is no longer available");
+    }
+
+    return { ...content, filename: attachment.filename };
+  }
+
+  private toCommentView(tripId: string, comment: CommentRow): CommentView {
+    const { attachments, ...rest } = comment;
+    return {
+      ...rest,
+      attachments: attachments.map((attachment) => ({
+        id: attachment.id,
+        filename: attachment.filename,
+        contentType: attachment.contentType,
+        // Traefik strips /api/vacations on the way in, so it has to be put
+        // back on the way out for the browser to be able to follow this.
+        url: `/api/vacations/${tripId}/proposals/${comment.proposalId}/comments/${comment.id}/attachments/${attachment.id}/content`,
+      })),
+    };
   }
 
   async deleteComment(

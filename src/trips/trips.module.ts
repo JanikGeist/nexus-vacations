@@ -7,6 +7,7 @@ import { DestinationsModule } from "../destinations/destinations.module";
 import { GeocodingModule } from "../geocoding/geocoding.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { UserModule } from "../user/user.module";
+import { FilesModule } from "../files/files.module";
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { UserModule } from "../user/user.module";
     GeocodingModule,
     NotificationsModule,
     UserModule,
+    FilesModule,
   ],
   controllers: [TripsController],
   providers: [TripsService],

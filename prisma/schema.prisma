@@ -66,11 +66,33 @@ model Comment {
   proposalId String   @map("proposal_id")
   userId     String   @map("user_id")
   username   String   @db.VarChar(150)
+  /// Empty for a photo-only comment — the attachments carry the content.
   body       String   @db.VarChar(2000)
   createdAt  DateTime @default(now()) @map("created_at")
 
-  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  proposal    Proposal            @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  attachments CommentAttachment[]
 
   @@index([proposalId])
   @@map("comments")
+}
+
+/// An image posted with a comment. The bytes live in nexus-files, uploaded by
+/// the commenter in their own session; only the id is kept here. filename and
+/// contentType are denormalised so a thread renders without a round-trip per
+/// attachment — nexus-files is only reached when the bytes are actually
+/// streamed.
+model CommentAttachment {
+  id          String   @id @default(uuid())
+  commentId   String   @map("comment_id")
+  fileId      String   @map("file_id")
+  filename    String   @db.VarChar(255)
+  contentType String   @map("content_type") @db.VarChar(100)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
+  @@map("comment_attachments")
 }

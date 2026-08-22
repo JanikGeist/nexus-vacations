@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
+import { Readable } from "stream";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import type { Request } from "express";
 import { TripsService } from "../../src/trips/trips.service";
@@ -12,6 +13,7 @@ import { SharingClient } from "../../src/sharing/sharing.client";
 import { DestinationsService } from "../../src/destinations/destinations.service";
 import { NotificationsClient } from "../../src/notifications/notifications.client";
 import { UserClient } from "../../src/user/user.client";
+import { FilesClient } from "../../src/files/files.client";
 import type { Identity } from "../../src/authz/identity";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
@@ -71,9 +73,31 @@ function makeComment(overrides: Record<string, unknown> = {}) {
     username: "member",
     body: "Looks great!",
     createdAt: new Date(),
+    attachments: [],
     ...overrides,
   };
 }
+
+function makeAttachment(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "attachment-1",
+    commentId: "comment-1",
+    fileId: "file-1",
+    filename: "beach.jpg",
+    contentType: "image/jpeg",
+    position: 0,
+    createdAt: new Date(),
+    comment: { proposalId: "proposal-1" },
+    ...overrides,
+  };
+}
+
+/** An image in nexus-files owned by the member who is attaching it. */
+const OWNED_IMAGE = {
+  ownerUserId: "member-1",
+  filename: "beach.jpg",
+  contentType: "image/jpeg",
+};
 
 const owner: Identity = {
   userId: "owner-1",
@@ -95,6 +119,7 @@ describe("TripsService", () => {
   let destinations: DeepMockProxy<DestinationsService>;
   let notifications: DeepMockProxy<NotificationsClient>;
   let users: DeepMockProxy<UserClient>;
+  let files: DeepMockProxy<FilesClient>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
@@ -102,6 +127,7 @@ describe("TripsService", () => {
     destinations = mockDeep<DestinationsService>();
     notifications = mockDeep<NotificationsClient>();
     users = mockDeep<UserClient>();
+    files = mockDeep<FilesClient>();
     users.findUsername.mockResolvedValue("owner");
     destinations.describe.mockReturnValue(DESTINATION_INFO);
     sharing.listMembersAsService.mockResolvedValue([]);
@@ -112,6 +138,7 @@ describe("TripsService", () => {
       destinations,
       notifications,
       users,
+      files,
     );
   });
 
@@ -291,14 +318,17 @@ describe("TripsService", () => {
         body: "Looks great!",
       });
 
-      expect(prisma.comment.create).toHaveBeenCalledWith({
-        data: {
-          proposalId: "proposal-1",
-          userId: "member-1",
-          username: "member",
-          body: "Looks great!",
-        },
-      });
+      expect(prisma.comment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            proposalId: "proposal-1",
+            userId: "member-1",
+            username: "member",
+            body: "Looks great!",
+            attachments: { create: [] },
+          },
+        }),
+      );
     });
 
     it("still allows comments after the trip is locked", async () => {
@@ -324,6 +354,223 @@ describe("TripsService", () => {
           body: "Hi",
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it("stores an attached photo and hands back a proxied URL, never a file id", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      files.describe.mockResolvedValue(OWNED_IMAGE);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({ attachments: [makeAttachment()] }) as never,
+      );
+
+      const comment = await service.addComment(
+        member,
+        req,
+        "trip-1",
+        "proposal-1",
+        { body: "Look at this", photoFileIds: ["file-1"] },
+      );
+
+      expect(prisma.comment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            attachments: {
+              create: [
+                {
+                  fileId: "file-1",
+                  filename: "beach.jpg",
+                  contentType: "image/jpeg",
+                  position: 0,
+                },
+              ],
+            },
+          }),
+        }),
+      );
+      expect(comment.attachments[0]?.url).toBe(
+        "/api/vacations/trip-1/proposals/proposal-1/comments/comment-1/attachments/attachment-1/content",
+      );
+      expect(JSON.stringify(comment.attachments)).not.toContain("file-1");
+    });
+
+    it("refuses a file the commenter does not own", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      files.describe.mockResolvedValue({
+        ...OWNED_IMAGE,
+        ownerUserId: "somebody-else",
+      });
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          body: "Sneaky",
+          photoFileIds: ["file-1"],
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.comment.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a file that is not an image", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      files.describe.mockResolvedValue({
+        ...OWNED_IMAGE,
+        contentType: "application/pdf",
+      });
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          photoFileIds: ["file-1"],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("refuses a file that no longer exists", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      files.describe.mockResolvedValue(null);
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          photoFileIds: ["file-1"],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("rejects a comment with neither text nor a photo", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          body: "   ",
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("accepts a photo with no text and says so in the notification", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-2" }) as never,
+      );
+      files.describe.mockResolvedValue(OWNED_IMAGE);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({ body: "", attachments: [makeAttachment()] }) as never,
+      );
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        photoFileIds: ["file-1"],
+      });
+      await flush();
+
+      expect(notifications.send.mock.calls[0]![0].body).toBe(
+        "member: \u{1F4F7} Photo",
+      );
+    });
+
+    it("treats the same file picked twice as one attachment", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      files.describe.mockResolvedValue(OWNED_IMAGE);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({ attachments: [makeAttachment()] }) as never,
+      );
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        photoFileIds: ["file-1", "file-1"],
+      });
+
+      expect(files.describe).toHaveBeenCalledTimes(1);
+    });
+
+    it("streams an attachment to a member who does not own the file", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentAttachment.findUnique.mockResolvedValue(
+        makeAttachment() as never,
+      );
+      files.stream.mockResolvedValue({
+        body: Readable.from(["bytes"]),
+        contentType: "image/jpeg",
+        contentLength: 5,
+      });
+
+      const content = await service.streamAttachment(
+        member,
+        req,
+        "trip-1",
+        "proposal-1",
+        "comment-1",
+        "attachment-1",
+      );
+
+      expect(content.filename).toBe("beach.jpg");
+      expect(files.stream).toHaveBeenCalledWith("file-1");
+    });
+
+    it("denies streaming an attachment to a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(
+        service.streamAttachment(
+          member,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "attachment-1",
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(files.stream).not.toHaveBeenCalled();
+    });
+
+    it("404s an attachment reached through the wrong comment", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentAttachment.findUnique.mockResolvedValue(
+        makeAttachment({ commentId: "another-comment" }) as never,
+      );
+
+      await expect(
+        service.streamAttachment(
+          owner,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "attachment-1",
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("404s when the uploader has deleted the underlying file", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentAttachment.findUnique.mockResolvedValue(
+        makeAttachment() as never,
+      );
+      files.stream.mockResolvedValue(null);
+
+      await expect(
+        service.streamAttachment(
+          owner,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "attachment-1",
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it("lets the trip owner delete another member's comment", async () => {
