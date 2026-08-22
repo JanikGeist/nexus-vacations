@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -8,16 +9,25 @@ import type { Request } from "express";
 import { TripsService } from "../../src/trips/trips.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
-import { FlightTimeEstimator } from "../../src/flight-time/flight-time-estimator";
+import { DestinationsService } from "../../src/destinations/destinations.service";
+import { NotificationsClient } from "../../src/notifications/notifications.client";
+import { UserClient } from "../../src/user/user.client";
 import type { Identity } from "../../src/authz/identity";
 
-const FLIGHT_ESTIMATE = {
-  minutes: 180,
+/** Flush the microtask queue so fire-and-forget notification chains settle. */
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+const DESTINATION_INFO = {
+  country: { code: "PT", name: "Portugal" },
+  airport: {
+    iata: "LIS",
+    name: "Lisbon Portela Airport",
+    country: "PT",
+    distanceKm: 12,
+  },
   distanceKm: 1200,
-  origin: { code: "HAM", name: "Hamburg Airport", lat: 53.6304, lng: 9.9882 },
-  method: "distance-estimate",
-  estimated: true,
-  note: "Estimated straight-line flight time from Hamburg Airport (HAM) — not a real scheduled flight.",
+  measuredFrom: { iata: "HAM", name: "Hamburg Airport" },
+  searchUrl: "https://www.skyscanner.de/transport/flights/de/pt/",
 };
 
 const req = { headers: {} } as unknown as Request;
@@ -29,6 +39,7 @@ function makeTrip(overrides: Record<string, unknown> = {}) {
     createdBy: "owner-1",
     maxProposalsPerUser: null,
     anonymousVoting: false,
+    originCountry: null,
     status: "PLANNING",
     lockedProposalId: null,
     createdAt: new Date(),
@@ -81,14 +92,27 @@ describe("TripsService", () => {
   let service: TripsService;
   let prisma: DeepMockProxy<PrismaService>;
   let sharing: DeepMockProxy<SharingClient>;
-  let flightTime: DeepMockProxy<FlightTimeEstimator>;
+  let destinations: DeepMockProxy<DestinationsService>;
+  let notifications: DeepMockProxy<NotificationsClient>;
+  let users: DeepMockProxy<UserClient>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
-    flightTime = mockDeep<FlightTimeEstimator>();
-    flightTime.estimate.mockResolvedValue(FLIGHT_ESTIMATE);
-    service = new TripsService(prisma, sharing, flightTime);
+    destinations = mockDeep<DestinationsService>();
+    notifications = mockDeep<NotificationsClient>();
+    users = mockDeep<UserClient>();
+    users.findUsername.mockResolvedValue("owner");
+    destinations.describe.mockReturnValue(DESTINATION_INFO);
+    sharing.listMembersAsService.mockResolvedValue([]);
+    notifications.send.mockResolvedValue(undefined);
+    service = new TripsService(
+      prisma,
+      sharing,
+      destinations,
+      notifications,
+      users,
+    );
   });
 
   describe("createProposal", () => {
@@ -198,8 +222,8 @@ describe("TripsService", () => {
     });
   });
 
-  describe("get — flight time and comment count", () => {
-    it("attaches the flight-time estimate and comment count per proposal", async () => {
+  describe("get — destination info, origin country, and comment count", () => {
+    it("attaches destination info and comment count per proposal", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       prisma.proposal.findMany.mockResolvedValue([
         makeProposal({ lat: 41.9, lng: 12.5, _count: { comments: 3 } }),
@@ -207,11 +231,52 @@ describe("TripsService", () => {
 
       const result = await service.get(owner, req, "trip-1");
 
-      expect(flightTime.estimate).toHaveBeenCalledWith(41.9, 12.5);
-      expect(result.proposals[0]?.flightTimeFromGermany).toEqual(
-        FLIGHT_ESTIMATE,
-      );
+      // No stored origin and no override -> null, not a fallback guess.
+      expect(destinations.describe).toHaveBeenCalledWith(null, 41.9, 12.5);
+      expect(result.proposals[0]?.destination).toEqual(DESTINATION_INFO);
       expect(result.proposals[0]?.commentCount).toBe(3);
+      expect(result.originCountry).toBeNull();
+      expect(result.effectiveOriginCountry).toBeNull();
+      expect(result.originOverridden).toBe(false);
+    });
+
+    it("uses the trip's stored origin country when no override is given", async () => {
+      prisma.trip.findUnique.mockResolvedValue(
+        makeTrip({ originCountry: "DE" }) as never,
+      );
+      prisma.proposal.findMany.mockResolvedValue([
+        makeProposal({ lat: 41.9, lng: 12.5 }),
+      ] as never);
+
+      const result = await service.get(owner, req, "trip-1");
+
+      expect(destinations.describe).toHaveBeenCalledWith("DE", 41.9, 12.5);
+      // countryByCode() is the real function (a static dataset lookup, not
+      // DI-injected), so this is the actual resolved name, not the mock.
+      expect(result.originCountry).toEqual({ code: "DE", name: "Germany" });
+      expect(result.originOverridden).toBe(false);
+    });
+
+    it("prefers a viewer's ?origin= override over the trip's stored value, without persisting it", async () => {
+      prisma.trip.findUnique.mockResolvedValue(
+        makeTrip({ originCountry: "DE" }) as never,
+      );
+      prisma.proposal.findMany.mockResolvedValue([
+        makeProposal({ lat: 41.9, lng: 12.5 }),
+      ] as never);
+
+      const result = await service.get(owner, req, "trip-1", "PT");
+
+      expect(destinations.describe).toHaveBeenCalledWith("PT", 41.9, 12.5);
+      expect(result.originOverridden).toBe(true);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects an override that isn't a known country code, before touching the database", async () => {
+      await expect(service.get(owner, req, "trip-1", "ZZ")).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.trip.findUnique).not.toHaveBeenCalled();
     });
   });
 
@@ -303,6 +368,427 @@ describe("TripsService", () => {
       await expect(
         service.deleteComment(owner, req, "trip-1", "proposal-1", "comment-1"),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe("notifications", () => {
+    it("notifies every member except the proposer on a new proposal", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+      prisma.proposal.count.mockResolvedValue(0);
+      prisma.proposal.create.mockResolvedValue(makeProposal() as never);
+      sharing.listMembersAsService.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+          owner: false,
+        },
+        {
+          shareId: "share-2",
+          userId: "member-2",
+          username: "other",
+          write: false,
+          owner: false,
+        },
+      ]);
+
+      await service.createProposal(member, req, "trip-1", { lat: 1, lng: 2 });
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients.sort()).toEqual(["member-2", "owner-1"]);
+      expect(recipients).not.toContain("member-1"); // the proposer
+    });
+
+    it("notifies the proposal author (not the whole trip) on a new comment", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-2" }) as never,
+      );
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        body: "Nice!",
+      });
+      await flush();
+
+      expect(sharing.listMembersAsService).not.toHaveBeenCalled();
+      expect(notifications.send).toHaveBeenCalledTimes(1);
+      expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
+        "member-2",
+      );
+    });
+
+    it("skips the comment notification when commenting on your own proposal", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-1" }) as never,
+      );
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        body: "Note to self",
+      });
+      await flush();
+
+      expect(notifications.send).not.toHaveBeenCalled();
+    });
+
+    it("notifies all members (not the owner) when a trip is locked", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        status: "LOCKED",
+      } as never);
+      sharing.listMembersAsService.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+          owner: false,
+        },
+      ]);
+
+      await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients).toEqual(["member-1"]);
+    });
+
+    it("notifies all members when a trip is unlocked", async () => {
+      const trip = makeTrip({ status: "LOCKED" });
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        status: "PLANNING",
+      } as never);
+      sharing.listMembersAsService.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+          owner: false,
+        },
+      ]);
+
+      await service.unlock("owner-1", "trip-1");
+      await flush();
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients).toEqual(["member-1"]);
+    });
+
+    it("never lets a notifications-service failure break the triggering action", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.count.mockResolvedValue(0);
+      prisma.proposal.create.mockResolvedValue(makeProposal() as never);
+      sharing.listMembersAsService.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
+
+      await expect(
+        service.createProposal(owner, req, "trip-1", { lat: 1, lng: 2 }),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe("list — decided trips name their destination", () => {
+    it("attaches the winning proposal to a locked trip", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ id: "t-1", status: "LOCKED", lockedProposalId: "p-1" }),
+        makeTrip({ id: "t-2" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([
+        { id: "p-1", label: "Lisbon", lat: 38.72, lng: -9.14 },
+      ] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(result[0]?.lockedProposal).toEqual({
+        id: "p-1",
+        label: "Lisbon",
+        lat: 38.72,
+        lng: -9.14,
+      });
+      // A trip still being planned has no destination to show.
+      expect(result[1]?.lockedProposal).toBeNull();
+    });
+
+    it("resolves every winner in one query, not one per trip", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ id: "t-1", status: "LOCKED", lockedProposalId: "p-1" }),
+        makeTrip({ id: "t-2", status: "LOCKED", lockedProposalId: "p-2" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([
+        { id: "p-1", label: "Lisbon", lat: 1, lng: 2 },
+        { id: "p-2", label: null, lat: 3, lng: 4 },
+      ] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(prisma.proposal.findMany).toHaveBeenCalledTimes(1);
+      expect(result.map((t) => t.lockedProposal?.id)).toEqual(["p-1", "p-2"]);
+    });
+
+    it("skips the extra query when nothing is locked", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([makeTrip()] as never);
+
+      await service.list("owner-1", req);
+
+      expect(prisma.proposal.findMany).not.toHaveBeenCalled();
+    });
+
+    it("survives a locked proposal that no longer exists", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue([]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ status: "LOCKED", lockedProposalId: "gone" }),
+      ] as never);
+      prisma.proposal.findMany.mockResolvedValue([] as never);
+
+      const result = await service.list("owner-1", req);
+
+      expect(result[0]?.lockedProposal).toBeNull();
+    });
+  });
+
+  describe("rename / delete", () => {
+    it("lets the owner rename a trip", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.update.mockResolvedValue({
+        ...trip,
+        name: "Winter trip",
+      } as never);
+
+      const result = await service.rename("owner-1", "trip-1", {
+        name: "Winter trip",
+      });
+
+      expect(result.name).toBe("Winter trip");
+      expect(prisma.trip.update).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+        data: { name: "Winter trip" },
+      });
+    });
+
+    it("denies renaming to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(
+        service.rename("member-1", "trip-1", { name: "Hijacked" }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
+    it("revokes every share before deleting, so no dangling grants remain", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembersAsService.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: true,
+          owner: false,
+        },
+        {
+          shareId: "share-2",
+          userId: "member-2",
+          username: "other",
+          write: false,
+          owner: false,
+        },
+      ]);
+
+      await service.delete("owner-1", req, "trip-1");
+      await flush();
+
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-2");
+      expect(prisma.trip.delete).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+      });
+
+      const recipients = notifications.send.mock.calls.map(
+        (c) => c[0].recipientUserId,
+      );
+      expect(recipients.sort()).toEqual(["member-1", "member-2"]);
+    });
+
+    it("still deletes the trip when nexus-sharing is unreachable", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembersAsService.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
+
+      await expect(
+        service.delete("owner-1", req, "trip-1"),
+      ).resolves.toBeUndefined();
+      expect(prisma.trip.delete).toHaveBeenCalled();
+    });
+
+    it("denies deleting to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(service.delete("member-1", req, "trip-1")).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.trip.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("access management", () => {
+    it("lets any member view the access roster, authorised by their own session", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      sharing.listMembersAsUser.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: false,
+          owner: false,
+        },
+      ]);
+
+      users.findUsername.mockResolvedValue("owner");
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      // The owner leads the roster: they always have access but hold no share,
+      // so nexus-sharing alone can never report them.
+      expect(result).toEqual([
+        {
+          shareId: null,
+          userId: "owner-1",
+          username: "owner",
+          write: true,
+          owner: true,
+        },
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: false,
+          owner: false,
+        },
+      ]);
+      // The roster must not burn a service token — nexus-sharing authorises it
+      // from the caller's relayed identity instead.
+      expect(sharing.listMembersAsUser).toHaveBeenCalledWith(req, "trip-1");
+      expect(sharing.listMembersAsService).not.toHaveBeenCalled();
+    });
+
+    it("uses the caller's own name for the owner without a lookup", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembersAsUser.mockResolvedValue([]);
+
+      const result = await service.listAccess(owner, req, "trip-1");
+
+      expect(result[0]).toMatchObject({ username: "owner", owner: true });
+      expect(users.findUsername).not.toHaveBeenCalled();
+    });
+
+    it("still lists the owner when their name cannot be resolved", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      sharing.listMembersAsUser.mockResolvedValue([]);
+      users.findUsername.mockResolvedValue(null);
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({ userId: "owner-1", owner: true });
+    });
+
+    it("does not list the owner twice if the trip was shared back to them", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      users.findUsername.mockResolvedValue("owner");
+      sharing.listMembersAsUser.mockResolvedValue([
+        {
+          shareId: "share-x",
+          userId: "owner-1",
+          username: "owner",
+          write: true,
+          owner: false,
+        },
+      ]);
+
+      const result = await service.listAccess(member, req, "trip-1");
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.owner).toBe(true);
+    });
+
+    it("denies viewing the access roster to a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(service.listAccess(member, req, "trip-1")).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it("lets the owner revoke a share belonging to the trip, and notifies the removed user", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.getShare.mockResolvedValue({
+        id: "share-1",
+        resourceType: "trip",
+        resourceId: "trip-1",
+        granteeUserId: "member-1",
+        granteeUsername: "member",
+      });
+
+      await service.revokeAccess("owner-1", req, "trip-1", "share-1");
+      await flush();
+
+      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
+      expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
+        "member-1",
+      );
+    });
+
+    it("denies revoking to a non-owner", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await expect(
+        service.revokeAccess("member-1", req, "trip-1", "share-1"),
+      ).rejects.toThrow(ForbiddenException);
+      expect(sharing.revokeShare).not.toHaveBeenCalled();
+    });
+
+    it("404s when the share doesn't belong to this trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.getShare.mockResolvedValue({
+        id: "share-1",
+        resourceType: "trip",
+        resourceId: "some-other-trip",
+        granteeUserId: "member-1",
+        granteeUsername: "member",
+      });
+
+      await expect(
+        service.revokeAccess("owner-1", req, "trip-1", "share-1"),
+      ).rejects.toThrow(NotFoundException);
+      expect(sharing.revokeShare).not.toHaveBeenCalled();
     });
   });
 });

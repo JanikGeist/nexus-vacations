@@ -1,15 +1,57 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { Request } from "express";
+import * as jwt from "jsonwebtoken";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
   process.env["SHARING_TIMEOUT_MS"] ?? "5000",
   10,
 );
+const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
+const INTERNAL_JWT_ISSUER =
+  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
 
 export interface SharePermissions {
   read: boolean;
   write: boolean;
+}
+
+export interface TripMember {
+  /** Null for the trip's owner, who holds no share and so cannot be revoked. */
+  shareId: string | null;
+  userId: string;
+  username: string;
+  write: boolean;
+  owner: boolean;
+}
+
+export interface ShareSummary {
+  id: string;
+  resourceType: string;
+  resourceId: string;
+  granteeUserId: string;
+  granteeUsername: string;
+}
+
+/**
+ * The minimal projection both membership endpoints return — nexus-sharing
+ * deliberately withholds notification prefs, expiry and the share message.
+ */
+interface RawShareMember {
+  id: string;
+  granteeUserId: string;
+  granteeUsername: string;
+  permWrite: boolean;
+}
+
+function toMembers(shares: RawShareMember[]): TripMember[] {
+  return shares.map((s) => ({
+    shareId: s.id,
+    userId: s.granteeUserId,
+    username: s.granteeUsername,
+    write: s.permWrite,
+    owner: false,
+  }));
 }
 
 interface GrantedShare {
@@ -23,11 +65,15 @@ interface GrantedSharesPage {
 
 /**
  * Client for nexus-sharing, the sole source of trip membership beyond the trip's
- * creator. Every call relays the X-Auth-Request-* headers Traefik already
- * validated for the inbound request one hop further over the internal nexus-net —
- * the same trust model every internal service-to-service call in this stack uses
- * (see nexus-todos's NotificationsClient) — rather than spoofing an identity of
- * its own.
+ * creator. User-scoped calls (checkAccess, listGrantedTripIds, getShare,
+ * revokeShare) relay the X-Auth-Request-* headers Traefik already validated
+ * for the inbound request one hop further over the internal nexus-net — the
+ * same trust model every internal service-to-service call in this stack uses
+ * — rather than spoofing an identity of its own. listMembers is different: it
+ * calls a DelegationGuard-protected internal route with its own signed
+ * service token instead, because it needs to work regardless of which trip
+ * member triggered the call (e.g. notification fan-out from a non-owner's
+ * action), not just when the owner themselves is asking.
  */
 @Injectable()
 export class SharingClient {
@@ -91,6 +137,105 @@ export class SharingClient {
     } while (cursor);
 
     return ids;
+  }
+
+  /**
+   * The trip's members, authorised by the requesting user's own session.
+   * nexus-sharing enforces that the caller is themselves on the trip, so no
+   * service token is involved — preferred wherever a real user drives the
+   * request.
+   */
+  async listMembersAsUser(req: Request, tripId: string): Promise<TripMember[]> {
+    const url = new URL(`${SHARING_URL}/shares/members`);
+    url.searchParams.set("resourceType", "trip");
+    url.searchParams.set("resourceId", tripId);
+
+    const res = await fetch(url, {
+      headers: this.forwardedHeaders(req),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+
+    return toMembers((await res.json()) as RawShareMember[]);
+  }
+
+  /**
+   * The trip's members with no user in the request at all, via nexus-sharing's
+   * DelegationGuard-protected internal route.
+   *
+   * Reserved for the two cases that genuinely have no usable caller identity:
+   * notification fan-out (any member can trigger it, but it must reach
+   * everyone) and revoking a trip's shares on delete (which must also catch
+   * shares the deleting owner did not create). Anything a real user drives
+   * should use listMembersAsUser instead.
+   */
+  async listMembersAsService(tripId: string): Promise<TripMember[]> {
+    const url = new URL(`${SHARING_URL}/internal/shares`);
+    url.searchParams.set("resourceType", "trip");
+    url.searchParams.set("resourceId", tripId);
+
+    const res = await fetch(url, {
+      headers: { authorization: `Bearer ${this.mintDelegationToken()}` },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+
+    return toMembers((await res.json()) as RawShareMember[]);
+  }
+
+  /**
+   * Fetches one share as its owner (relayed headers) — used to confirm a
+   * share actually belongs to the trip it's being revoked through before
+   * calling revokeShare. Returns null on 403/404 (not owned, or gone).
+   */
+  async getShare(req: Request, shareId: string): Promise<ShareSummary | null> {
+    const res = await fetch(`${SHARING_URL}/shares/${shareId}`, {
+      headers: this.forwardedHeaders(req),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (res.status === 403 || res.status === 404) return null;
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+
+    return (await res.json()) as ShareSummary;
+  }
+
+  /** Revokes a share as its owner (relayed headers). */
+  async revokeShare(req: Request, shareId: string): Promise<void> {
+    const res = await fetch(`${SHARING_URL}/shares/${shareId}`, {
+      method: "DELETE",
+      headers: this.forwardedHeaders(req),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok && res.status !== 204) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+  }
+
+  private mintDelegationToken(): string {
+    return jwt.sign({ caller: "nexus-vacations" }, INTERNAL_JWT_SECRET, {
+      algorithm: "HS256",
+      issuer: INTERNAL_JWT_ISSUER,
+      expiresIn: 60,
+    });
   }
 
   private forwardedHeaders(req: Request): Record<string, string> {

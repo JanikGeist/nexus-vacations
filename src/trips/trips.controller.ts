@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -16,7 +17,9 @@ import { ForwardedIdentityGuard } from "../authz/forwarded-identity.guard";
 import { CurrentIdentity } from "../authz/identity.decorator";
 import type { Identity } from "../authz/identity";
 import { TripsService } from "./trips.service";
+import { DestinationsService } from "../destinations/destinations.service";
 import { CreateTripDto } from "./dto/create-trip.dto";
+import { UpdateTripDto } from "./dto/update-trip.dto";
 import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import { CreateProposalDto } from "./dto/create-proposal.dto";
 import { CastVoteDto } from "./dto/cast-vote.dto";
@@ -34,11 +37,15 @@ const UUID =
 const TRIP_ID = `:tripId(${UUID})`;
 const PROPOSAL_ID = `:proposalId(${UUID})`;
 const COMMENT_ID = `:commentId(${UUID})`;
+const SHARE_ID = `:shareId(${UUID})`;
 
 @Controller("")
 @UseGuards(ForwardedIdentityGuard)
 export class TripsController {
-  constructor(private readonly trips: TripsService) {}
+  constructor(
+    private readonly trips: TripsService,
+    private readonly destinations: DestinationsService,
+  ) {}
 
   @Post()
   create(@CurrentIdentity() identity: Identity, @Body() dto: CreateTripDto) {
@@ -50,13 +57,42 @@ export class TripsController {
     return this.trips.list(identity.userId, req);
   }
 
+  // Declared ahead of GET /:tripId even though the latter's :tripId param is
+  // UUID-constrained and "countries" could never match it anyway — kept for
+  // the same reason the file-level comment gives for the UUID constraint:
+  // literal routes reading unambiguously above parameterised ones.
+  @Get("countries")
+  listCountries() {
+    return this.destinations.listSelectableCountries();
+  }
+
   @Get(TRIP_ID)
   get(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
     @Param("tripId") tripId: string,
+    @Query("origin") origin?: string,
   ) {
-    return this.trips.get(identity, req, tripId);
+    return this.trips.get(identity, req, tripId, origin);
+  }
+
+  @Patch(TRIP_ID)
+  rename(
+    @CurrentIdentity() identity: Identity,
+    @Param("tripId") tripId: string,
+    @Body() dto: UpdateTripDto,
+  ) {
+    return this.trips.rename(identity.userId, tripId, dto);
+  }
+
+  @Delete(TRIP_ID)
+  @HttpCode(204)
+  deleteTrip(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.delete(identity.userId, req, tripId);
   }
 
   @Patch(`${TRIP_ID}/settings`)
@@ -165,5 +201,25 @@ export class TripsController {
       proposalId,
       commentId,
     );
+  }
+
+  @Get(`${TRIP_ID}/access`)
+  listAccess(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.listAccess(identity, req, tripId);
+  }
+
+  @Delete(`${TRIP_ID}/access/${SHARE_ID}`)
+  @HttpCode(204)
+  revokeAccess(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("shareId") shareId: string,
+  ) {
+    return this.trips.revokeAccess(identity.userId, req, tripId, shareId);
   }
 }

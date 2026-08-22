@@ -18,6 +18,33 @@ creator is its owner (full access). Everyone else's access is a live
 - Revoking that share (`DELETE /api/sharing/shares/:id`) immediately revokes
   trip access — this service checks with nexus-sharing on every request from
   a non-owner (`src/sharing/sharing.client.ts`), it never caches membership.
+- To see or manage that access from this service instead of calling
+  nexus-sharing directly, use `GET /:id/access` (any member — lists everyone
+  with access) and `DELETE /:id/access/:shareId` (owner only — revokes and
+  notifies the removed member).
+
+The roster is authorised by **your own session**: nexus-sharing's
+`GET /shares/members` lets any grantee of a collaborative resource list the
+other grantees, so no service token is involved. A delegation token is used
+only where there is genuinely no caller identity to authorise with — the
+notification fan-out (any member triggers it, but it has to reach everyone)
+and revoking a trip's shares when it is deleted (which must also catch shares
+the deleting owner did not create).
+
+## Notifications
+
+Pushed through nexus-notifications (`src/notifications/`), fire-and-forget —
+a down/slow nexus-notifications or nexus-sharing never blocks or fails the
+action that triggered a notification:
+
+| Event | Recipients |
+|---|---|
+| New proposal | Every trip member and the owner, except the proposer |
+| New comment | The proposal's author only (not the whole trip — deliberately narrower, to avoid a comment thread paging everyone) |
+| Trip locked / unlocked | Every trip member (the owner is always the actor here) |
+| Access revoked | The removed member |
+| Vote cast | **None** — too frequent for a lightweight thumbs up/down |
+| Invitation (share created) | **None** — that happens entirely on nexus-sharing, outside this service's view |
 
 ## Trip settings (owner-configurable)
 
@@ -34,19 +61,61 @@ records the winning proposal. While locked, no new proposals or votes are
 accepted (comments are still allowed — see below). `POST /:id/unlock`
 reopens it.
 
-## Estimated flight time from Germany
+## Renaming and deleting
 
-Every proposal in `GET /:id` includes a `flightTimeFromGermany` estimate —
-great-circle distance from Hamburg Airport (HAM) converted to a duration via
-an assumed cruise speed plus fixed ground overhead. It is **not** a real
-scheduled flight (no airline/route/schedule data involved); the response
-always carries `estimated: true` and a `note` spelling that out, plus the
-origin it was measured from.
+`PATCH /:id { name }` and `DELETE /:id`, both owner-only. Deleting cascades to
+the trip's proposals, votes and comments via the schema — and first revokes the
+trip's `Share` rows in nexus-sharing, so removed members don't keep a dangling
+grant that `GET /shares/granted` would otherwise return forever. Share
+revocation is best-effort: if nexus-sharing is unreachable the trip is still
+deleted (logged, not thrown).
 
-This is intentionally behind the `FlightTimeEstimator` abstraction
-(`src/flight-time/flight-time-estimator.ts`) so a real flight-search API can
-be swapped in later — implement the interface, rebind it in
-`flight-time.module.ts`, and nothing in `TripsService` changes.
+## Destination info: distance, nearest airport, and a flight-search link
+
+This service does not estimate or look up flight times or prices — both need
+either a made-up model or a paid schedule feed, and neither belongs here (see
+`src/destinations/`). Instead, every proposal in `GET /:id` carries a
+`destination` object built entirely from **bundled, offline geography**:
+
+- `country` — which country the pin falls in (point-in-polygon against a
+  bundled Natural Earth boundary set, falling back to the nearest
+  scheduled-service airport's country for a coastal miss or a small island
+  the boundary data under-represents).
+- `airport` — the nearest airport with real scheduled service, and how far it
+  is from the actual pin (upgraded away from a tiny airstrip to a nearby
+  larger airport when one exists — see `DestinationsService`).
+- `distanceKm` — great-circle distance from the trip's departure country's
+  closest large airport to the pin. `null` whenever there's no effective
+  departure country (see below) or that country has no large/medium airport
+  to measure from.
+- `measuredFrom` — which origin airport `distanceKm` was measured from, so
+  the number is explainable rather than a bare figure.
+- `searchUrl` — a deep link to an external flight-search provider
+  (Skyscanner by default), country to country, so pricing/booking/exact
+  itineraries are answered by something that actually has that data. `null`
+  unless both a departure and a resolved destination country are known.
+
+No network call, account, API key, or quota is involved — the airport and
+country datasets are generated once at development time
+(`npm run build:airports`, `npm run build:countries`; see `scripts/`) from
+[OurAirports](https://ourairports.com/data/) (public domain) and
+[Natural Earth](https://www.naturalearthdata.com/) via the `world-atlas` /
+`world-countries` / `airport-data-js` npm packages, then committed to
+`src/destinations/*.generated.json` and loaded once at boot.
+
+### Departure country
+
+`Trip.originCountry` (ISO 3166-1 alpha-2, e.g. `"DE"`) is owner-set via
+`PATCH /:id/settings`, and is nullable — with no departure country set,
+proposals show country and nearest-airport info but no distance and no
+search link.
+
+Any member can temporarily view the trip as if departing from a different
+country: `GET /:id?origin=<CODE>` recomputes every proposal's `distanceKm`,
+`measuredFrom`, and `searchUrl` for that country, without touching the
+trip's stored value. The response's `originOverridden` flag says whether the
+current view reflects an override; `originCountry` is always the stored
+value and `effectiveOriginCountry` is whichever one was actually used.
 
 ## Comments
 
@@ -75,3 +144,10 @@ npm run start:dev
 Requires a running `nexus-sharing` (for authorization) and the shared
 `nexus-infra` MySQL instance — run both from `nexus-infra`'s
 `docker compose up -d`.
+
+**Deployment note:** `INTERNAL_JWT_SECRET` must be the same value in this
+service's `.env` and nexus-sharing's (same convention as every other
+delegation-JWT pair in this stack), and nexus-sharing's `ALLOWED_CALLERS`
+must include `nexus-vacations` — otherwise `GET /:id/access` and every
+notification fan-out will fail (logged, not thrown — see the notifications
+table above).
