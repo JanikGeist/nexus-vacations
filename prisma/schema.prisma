@@ -34,8 +34,9 @@ model Proposal {
   lng       Float
   createdAt DateTime @default(now()) @map("created_at")
 
-  trip  Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  votes Vote[]
+  trip     Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  votes    Vote[]
+  comments Comment[]
 
   @@index([tripId])
   @@index([tripId, createdBy])
@@ -55,4 +56,18 @@ model Vote {
 
   @@unique([proposalId, userId])
   @@map("votes")
+}
+
+model Comment {
+  id         String   @id @default(uuid())
+  proposalId String   @map("proposal_id")
+  userId     String   @map("user_id")
+  username   String   @db.VarChar(150)
+  body       String   @db.VarChar(2000)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+  @@map("comments")
 }
