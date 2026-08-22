@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -16,6 +17,7 @@ import { ForwardedIdentityGuard } from "../authz/forwarded-identity.guard";
 import { CurrentIdentity } from "../authz/identity.decorator";
 import type { Identity } from "../authz/identity";
 import { TripsService } from "./trips.service";
+import { DestinationsService } from "../destinations/destinations.service";
 import { CreateTripDto } from "./dto/create-trip.dto";
 import { UpdateTripDto } from "./dto/update-trip.dto";
 import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
@@ -40,7 +42,10 @@ const SHARE_ID = `:shareId(${UUID})`;
 @Controller("")
 @UseGuards(ForwardedIdentityGuard)
 export class TripsController {
-  constructor(private readonly trips: TripsService) {}
+  constructor(
+    private readonly trips: TripsService,
+    private readonly destinations: DestinationsService,
+  ) {}
 
   @Post()
   create(@CurrentIdentity() identity: Identity, @Body() dto: CreateTripDto) {
@@ -52,13 +57,23 @@ export class TripsController {
     return this.trips.list(identity.userId, req);
   }
 
+  // Declared ahead of GET /:tripId even though the latter's :tripId param is
+  // UUID-constrained and "countries" could never match it anyway — kept for
+  // the same reason the file-level comment gives for the UUID constraint:
+  // literal routes reading unambiguously above parameterised ones.
+  @Get("countries")
+  listCountries() {
+    return this.destinations.listSelectableCountries();
+  }
+
   @Get(TRIP_ID)
   get(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
     @Param("tripId") tripId: string,
+    @Query("origin") origin?: string,
   ) {
-    return this.trips.get(identity, req, tripId);
+    return this.trips.get(identity, req, tripId, origin);
   }
 
   @Patch(TRIP_ID)

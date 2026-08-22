@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "Nexus Vacations service — collaborative vacation planning: propose locations, vote, lock in a decision",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && npm run copy:destination-data",
+    "copy:destination-data": "cp src/destinations/*.generated.json dist/src/destinations/",
     "start": "node dist/src/main",
     "start:dev": "nest start --watch",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
@@ -13,7 +14,10 @@
     "test": "jest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
-    "prisma:migrate:dev": "prisma migrate dev"
+    "prisma:migrate:dev": "prisma migrate dev",
+    "build:countries": "ts-node scripts/build-countries.ts",
+    "build:airports": "ts-node scripts/build-airports.ts",
+    "build:destination-data": "npm run build:countries && npm run build:airports"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",
@@ -39,6 +43,7 @@
     "@types/supertest": "^6.0.3",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
+    "airport-data-js": "^3.1.0",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-prettier": "^5.2.1",
@@ -46,8 +51,11 @@
     "jest-mock-extended": "^3.0.7",
     "prettier": "^3.3.3",
     "supertest": "^7.2.2",
+    "topojson-client": "^3.1.0",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "world-atlas": "^2.0.2",
+    "world-countries": "^5.1.0"
   }
 }

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -8,7 +9,7 @@ import type { Request } from "express";
 import { TripsService } from "../../src/trips/trips.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
-import { FlightTimeEstimator } from "../../src/flight-time/flight-time-estimator";
+import { DestinationsService } from "../../src/destinations/destinations.service";
 import { NotificationsClient } from "../../src/notifications/notifications.client";
 import { UserClient } from "../../src/user/user.client";
 import type { Identity } from "../../src/authz/identity";
@@ -16,13 +17,17 @@ import type { Identity } from "../../src/authz/identity";
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-const FLIGHT_ESTIMATE = {
-  minutes: 180,
+const DESTINATION_INFO = {
+  country: { code: "PT", name: "Portugal" },
+  airport: {
+    iata: "LIS",
+    name: "Lisbon Portela Airport",
+    country: "PT",
+    distanceKm: 12,
+  },
   distanceKm: 1200,
-  origin: { code: "HAM", name: "Hamburg Airport", lat: 53.6304, lng: 9.9882 },
-  method: "distance-estimate",
-  estimated: true,
-  note: "Estimated straight-line flight time from Hamburg Airport (HAM) — not a real scheduled flight.",
+  measuredFrom: { iata: "HAM", name: "Hamburg Airport" },
+  searchUrl: "https://www.skyscanner.de/transport/flights/de/pt/",
 };
 
 const req = { headers: {} } as unknown as Request;
@@ -34,6 +39,7 @@ function makeTrip(overrides: Record<string, unknown> = {}) {
     createdBy: "owner-1",
     maxProposalsPerUser: null,
     anonymousVoting: false,
+    originCountry: null,
     status: "PLANNING",
     lockedProposalId: null,
     createdAt: new Date(),
@@ -86,24 +92,24 @@ describe("TripsService", () => {
   let service: TripsService;
   let prisma: DeepMockProxy<PrismaService>;
   let sharing: DeepMockProxy<SharingClient>;
-  let flightTime: DeepMockProxy<FlightTimeEstimator>;
+  let destinations: DeepMockProxy<DestinationsService>;
   let notifications: DeepMockProxy<NotificationsClient>;
   let users: DeepMockProxy<UserClient>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
-    flightTime = mockDeep<FlightTimeEstimator>();
+    destinations = mockDeep<DestinationsService>();
     notifications = mockDeep<NotificationsClient>();
     users = mockDeep<UserClient>();
     users.findUsername.mockResolvedValue("owner");
-    flightTime.estimate.mockResolvedValue(FLIGHT_ESTIMATE);
+    destinations.describe.mockReturnValue(DESTINATION_INFO);
     sharing.listMembersAsService.mockResolvedValue([]);
     notifications.send.mockResolvedValue(undefined);
     service = new TripsService(
       prisma,
       sharing,
-      flightTime,
+      destinations,
       notifications,
       users,
     );
@@ -216,8 +222,8 @@ describe("TripsService", () => {
     });
   });
 
-  describe("get — flight time and comment count", () => {
-    it("attaches the flight-time estimate and comment count per proposal", async () => {
+  describe("get — destination info, origin country, and comment count", () => {
+    it("attaches destination info and comment count per proposal", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       prisma.proposal.findMany.mockResolvedValue([
         makeProposal({ lat: 41.9, lng: 12.5, _count: { comments: 3 } }),
@@ -225,11 +231,52 @@ describe("TripsService", () => {
 
       const result = await service.get(owner, req, "trip-1");
 
-      expect(flightTime.estimate).toHaveBeenCalledWith(41.9, 12.5);
-      expect(result.proposals[0]?.flightTimeFromGermany).toEqual(
-        FLIGHT_ESTIMATE,
-      );
+      // No stored origin and no override -> null, not a fallback guess.
+      expect(destinations.describe).toHaveBeenCalledWith(null, 41.9, 12.5);
+      expect(result.proposals[0]?.destination).toEqual(DESTINATION_INFO);
       expect(result.proposals[0]?.commentCount).toBe(3);
+      expect(result.originCountry).toBeNull();
+      expect(result.effectiveOriginCountry).toBeNull();
+      expect(result.originOverridden).toBe(false);
+    });
+
+    it("uses the trip's stored origin country when no override is given", async () => {
+      prisma.trip.findUnique.mockResolvedValue(
+        makeTrip({ originCountry: "DE" }) as never,
+      );
+      prisma.proposal.findMany.mockResolvedValue([
+        makeProposal({ lat: 41.9, lng: 12.5 }),
+      ] as never);
+
+      const result = await service.get(owner, req, "trip-1");
+
+      expect(destinations.describe).toHaveBeenCalledWith("DE", 41.9, 12.5);
+      // countryByCode() is the real function (a static dataset lookup, not
+      // DI-injected), so this is the actual resolved name, not the mock.
+      expect(result.originCountry).toEqual({ code: "DE", name: "Germany" });
+      expect(result.originOverridden).toBe(false);
+    });
+
+    it("prefers a viewer's ?origin= override over the trip's stored value, without persisting it", async () => {
+      prisma.trip.findUnique.mockResolvedValue(
+        makeTrip({ originCountry: "DE" }) as never,
+      );
+      prisma.proposal.findMany.mockResolvedValue([
+        makeProposal({ lat: 41.9, lng: 12.5 }),
+      ] as never);
+
+      const result = await service.get(owner, req, "trip-1", "PT");
+
+      expect(destinations.describe).toHaveBeenCalledWith("PT", 41.9, 12.5);
+      expect(result.originOverridden).toBe(true);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects an override that isn't a known country code, before touching the database", async () => {
+      await expect(service.get(owner, req, "trip-1", "ZZ")).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.trip.findUnique).not.toHaveBeenCalled();
     });
   });
 

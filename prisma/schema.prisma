@@ -14,6 +14,9 @@ model Trip {
   createdBy           String    @map("created_by")
   maxProposalsPerUser Int?      @map("max_proposals_per_user")
   anonymousVoting     Boolean   @default(false) @map("anonymous_voting")
+  // ISO 3166-1 alpha-2, owner-set. Null means no departure country is set —
+  // distances and the flight-search link are omitted, not defaulted.
+  originCountry       String?   @map("origin_country") @db.VarChar(2)
   status              String    @default("PLANNING") // PLANNING | LOCKED
   lockedProposalId    String?   @map("locked_proposal_id")
   createdAt           DateTime  @default(now()) @map("created_at")
