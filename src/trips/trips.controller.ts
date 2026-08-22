@@ -18,6 +18,7 @@ import { CurrentIdentity } from "../authz/identity.decorator";
 import type { Identity } from "../authz/identity";
 import { TripsService } from "./trips.service";
 import { DestinationsService } from "../destinations/destinations.service";
+import { GeocodingClient } from "../geocoding/geocoding.client";
 import { CreateTripDto } from "./dto/create-trip.dto";
 import { UpdateTripDto } from "./dto/update-trip.dto";
 import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
@@ -25,6 +26,7 @@ import { CreateProposalDto } from "./dto/create-proposal.dto";
 import { CastVoteDto } from "./dto/cast-vote.dto";
 import { LockTripDto } from "./dto/lock-trip.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
+import { SearchPlacesDto } from "./dto/search-places.dto";
 
 // Traefik strips the whole `/api/vacations` prefix, so the primary resource is
 // mounted at the root (`/api/vacations` -> list). Ids are UUIDs; `:tripId`,
@@ -45,6 +47,7 @@ export class TripsController {
   constructor(
     private readonly trips: TripsService,
     private readonly destinations: DestinationsService,
+    private readonly geocoding: GeocodingClient,
   ) {}
 
   @Post()
@@ -64,6 +67,15 @@ export class TripsController {
   @Get("countries")
   listCountries() {
     return this.destinations.listSelectableCountries();
+  }
+
+  // Type-ahead place search for the map's search box, proxied to an external
+  // geocoder (see src/geocoding/). Declared with the other literal routes for
+  // the same readability reason given above. The class-level guard is also what
+  // keeps this from being an open geocoder relay for the internet.
+  @Get("places")
+  searchPlaces(@Query() dto: SearchPlacesDto) {
+    return this.geocoding.search(dto.q, dto.limit);
   }
 
   @Get(TRIP_ID)

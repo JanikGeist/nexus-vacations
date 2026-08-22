@@ -95,13 +95,63 @@ either a made-up model or a paid schedule feed, and neither belongs here (see
   itineraries are answered by something that actually has that data. `null`
   unless both a departure and a resolved destination country are known.
 
-No network call, account, API key, or quota is involved — the airport and
-country datasets are generated once at development time
+No network call, account, API key, or quota is involved in any of the above —
+the airport and country datasets are generated once at development time
 (`npm run build:airports`, `npm run build:countries`; see `scripts/`) from
 [OurAirports](https://ourairports.com/data/) (public domain) and
 [Natural Earth](https://www.naturalearthdata.com/) via the `world-atlas` /
 `world-countries` / `airport-data-js` npm packages, then committed to
 `src/destinations/*.generated.json` and loaded once at boot.
+
+## Place search
+
+The one part of this service that talks to the outside world. `GET /places?q=`
+is a thin, cached proxy in front of an external geocoder (Photon's public
+instance by default), used by the map's search box so a member can type
+"Cinque Terre" instead of hunting for it on a world map.
+
+Deliberately kept out of `src/destinations/`, which is offline and synchronous
+because `describe()` runs once per proposal on every trip load. The geocoding
+client lives in `src/geocoding/` alongside the other outbound clients instead.
+
+Results are normalised into this service's own shape — callers never see a
+Photon payload, which is what makes `GEOCODER_URL` enough to swap providers or
+point at a self-hosted Photon:
+
+```json
+{ "id": "R5400890", "name": "Lisbon", "context": "Portugal",
+  "lat": 38.7078, "lng": -9.1366,
+  "bbox": [-9.2298, 38.6914, -9.0863, 38.7968],
+  "countryCode": "PT", "kind": "city" }
+```
+
+`bbox` is `[minLng, minLat, maxLng, maxLat]` — the same order as
+`countries.generated.json`, and **not** the order Photon reports it in (it uses
+an Elasticsearch envelope, `[west, north, east, south]`). It is omitted for
+point features, and for boxes so wide they are useless to zoom to: Photon
+widens any country straddling the antimeridian, such as Fiji, to the whole
+globe. Callers fall back to flying to the point.
+
+Results are deduped on what actually renders — name plus context. Photon
+returns both the administrative county and the city for a place like Lisbon,
+about 30 km apart but captioned identically, and two rows reading "Lisbon —
+Portugal" look like a bug however far apart their coordinates are. The
+settlement wins, since that is what someone planning a trip means by the name;
+places that merely share a name keep their separate rows, because their context
+differs.
+
+A query's results are cached in-process (`GEOCODER_CACHE_TTL_MS`, bounded by
+`GEOCODER_CACHE_MAX`) — shared across every user and tab, so the same search
+typed by three people reaches the geocoder once. Empty results are cached, since
+"no match" is a stable answer and type-ahead produces the same dead prefixes
+constantly; failures never are.
+
+When the geocoder is unreachable the endpoint returns **503**, not an empty
+list. This is the one place the service deliberately does *not* degrade
+quietly: `200 []` would assert "there is no such place" when the truth is
+"search is down", and those need different reactions from the user. Nothing
+else is affected — the map, existing proposals, and the whole proposal flow
+work exactly as before with search unavailable.
 
 ### Departure country
 
