@@ -1,4 +1,8 @@
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import {
+  ForbiddenException,
+  INestApplication,
+  ValidationPipe,
+} from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import type { AddressInfo } from "node:net";
@@ -209,6 +213,76 @@ describe("live channel over HTTP", () => {
       });
 
       expect(res.status).toBe(400);
+    });
+  });
+  describe("ping", () => {
+    it("reaches everyone in the trip as a ping frame", async () => {
+      const stream = await openStream(
+        (t) => t.includes("event: ping"),
+        () => {
+          void fetch(`${baseUrl}/${TRIP}/ping`, {
+            method: "POST",
+            headers: { ...HEADERS, "content-type": "application/json" },
+            body: JSON.stringify({ lat: 46.4, lng: 11.8 }),
+          });
+        },
+      );
+
+      const ping = JSON.parse(
+        /event: ping\ndata: (.*)\n/.exec(stream.text)![1]!,
+      ) as { username: string; lat: number; lng: number; ttlMs: number };
+      expect(ping).toMatchObject({
+        username: "Alice",
+        lat: 46.4,
+        lng: 11.8,
+      });
+      expect(ping.ttlMs).toBeGreaterThan(0);
+    });
+
+    it("rejects coordinates off the globe", async () => {
+      const res = await fetch(`${baseUrl}/${TRIP}/ping`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({ lat: 91, lng: 0 }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("refuses a non-member", async () => {
+      trips.assertMember.mockRejectedValueOnce(new ForbiddenException());
+
+      const res = await fetch(`${baseUrl}/${TRIP}/ping`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({ lat: 46.4, lng: 11.8 }),
+      });
+
+      expect(res.status).toBe(403);
+    });
+
+    it("rate-limits a member pinging twice in a row", async () => {
+      // Its own identity: the limiter is per member, and the test above has
+      // already spent Alice's allowance a few milliseconds ago.
+      const carol = {
+        ...HEADERS,
+        "x-auth-request-user": "carol",
+        "x-auth-request-preferred-username": "Carol",
+        "content-type": "application/json",
+      };
+      const body = JSON.stringify({ lat: 1, lng: 1 });
+      const post = () =>
+        fetch(`${baseUrl}/${TRIP}/ping`, {
+          method: "POST",
+          headers: carol,
+          body,
+        });
+
+      const first = await post();
+      const second = await post();
+
+      expect(first.status).toBe(202);
+      expect(second.status).toBe(429);
     });
   });
 });

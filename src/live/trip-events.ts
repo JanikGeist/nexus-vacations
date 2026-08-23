@@ -16,6 +16,23 @@ import type { PresenceMember } from "./presence.registry";
  */
 export type TripEvent =
   | { type: "presence"; actorUserId: null; members: PresenceMember[] }
+  /**
+   * "Look at this spot" — a transient marker, not a proposal. Nothing is
+   * stored: a ping that arrives after you close the tab never happened, which
+   * is the whole point of it being a gesture rather than a record. It is the
+   * one event that carries its own content, because there is no row for a
+   * recipient to go and read.
+   */
+  | {
+      type: "ping";
+      actorUserId: string;
+      username: string;
+      pingId: string;
+      lat: number;
+      lng: number;
+      /** How long clients should keep showing it. */
+      ttlMs: number;
+    }
   | { type: "proposal.created"; actorUserId: string; proposalId: string }
   | { type: "proposal.deleted"; actorUserId: string; proposalId: string }
   | { type: "vote.changed"; actorUserId: string; proposalId: string }
