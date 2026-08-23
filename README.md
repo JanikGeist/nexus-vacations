@@ -216,6 +216,60 @@ EXIF rotation applied), which is also what keeps a long thread loadable.
 `DELETE`ing a comment drops its attachment rows; the underlying files stay in
 the uploader's drive, where they can delete them like any other file.
 
+### Link previews
+
+A comment body's **first** http(s) link is unfurled server-side into a preview
+card — image, title, site — so the thread shows what someone meant without
+anyone having to leave the app. One card per comment, as a messenger does; a
+comment pasting five links would otherwise bury the thread.
+
+Unfurling happens **after** the comment row is written, fire-and-forget, the
+same way notifications are sent: the link starts `PENDING`, and a slow or
+unreachable site never delays or fails posting. The row ends `READY` with what
+was found, or `FAILED` — at which point the thread renders no card at all and
+the URL simply stays a clickable link in the body, exactly as it did before
+this feature existed.
+
+Three resolvers, tried in order (`src/link-preview/resolvers/`):
+
+- **Instagram** — the case this was built for. A plain GET of a post URL
+  returns a login wall with no `og:` tags, so this fetches the public
+  `/embed/captioned/` endpoint instead and reads the image, account and
+  caption out of it. That endpoint is undocumented and Meta discourages its
+  use, so **expect it to break one day**: the failure is contained to
+  `status: FAILED` and a plain link, and nothing else in the thread notices.
+- **YouTube** — the keyless public oEmbed endpoint, which returns the same
+  fields as small JSON instead of half a megabyte of app shell, and changes
+  shape far less often than the page markup.
+- **Open Graph** — the fallback, and what does most of the work. Anything
+  publishing `og:`/`twitter:` tags — Airbnb, Booking.com, TripAdvisor, blogs
+  — previews with no site-specific code.
+
+**Only `safe-fetch.ts` may call `fetch`.** Unfurling means requesting a URL a
+member typed, from inside the Docker network where MySQL, Keycloak and every
+other service are reachable by name, so that module refuses non-http(s)
+schemes, non-web ports, URLs carrying credentials, and any host resolving to a
+loopback, private, link-local, CGNAT or unique-local address. Redirects are
+followed by hand so **every hop is re-checked** — a public host answering
+`302 Location: http://nexus-user/…` is the standard way past a check like this
+— and the body is capped while reading rather than trusting `Content-Length`.
+`test/link-preview/safe-fetch.spec.ts` is the readable statement of all of it.
+
+Only the *URL* of the preview image is stored, never the bytes. The image is
+proxied through `GET
+/:id/proposals/:proposalId/comments/:commentId/links/:linkId/image`, which
+re-authorises trip membership exactly as the attachment route does and is what
+`links[].imageUrl` points at. The origin's own URL is never sent to the
+browser: it is usually a short-lived signed one, often hotlink-protected, and
+always a third party with no business learning who is reading this trip.
+Signed CDN URLs expire, which is the cost of not storing bytes — a stale one
+is re-resolved from the original link and retried once before the route 404s
+and the card drops its image.
+
+Tunable via `LINK_PREVIEW_ENABLED` (set `false` to turn the whole feature
+off), `LINK_PREVIEW_TIMEOUT_MS`, `LINK_PREVIEW_USER_AGENT`,
+`LINK_PREVIEW_MAX_HTML_BYTES` and `LINK_PREVIEW_MAX_IMAGE_BYTES`.
+
 ## API
 
 See `/docs` (Swagger) once running, or `src/trips/trips.controller.ts`.
