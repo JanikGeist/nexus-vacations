@@ -9,6 +9,8 @@ import { NotificationsModule } from "../notifications/notifications.module";
 import { UserModule } from "../user/user.module";
 import { FilesModule } from "../files/files.module";
 import { LinkPreviewModule } from "../link-preview/link-preview.module";
+import { LiveModule } from "../live/live.module";
+import { LiveController } from "../live/live.controller";
 
 @Module({
   imports: [
@@ -20,8 +22,12 @@ import { LinkPreviewModule } from "../link-preview/link-preview.module";
     UserModule,
     FilesModule,
     LinkPreviewModule,
+    LiveModule,
   ],
-  controllers: [TripsController],
+  // LiveController lives in src/live/ but is registered here: it needs
+  // TripsService for its membership check, while LiveModule stays a leaf that
+  // TripsService depends on for publishing.
+  controllers: [TripsController, LiveController],
   providers: [TripsService],
 })
 export class TripsModule {}

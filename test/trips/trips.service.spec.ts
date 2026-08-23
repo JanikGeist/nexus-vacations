@@ -15,6 +15,7 @@ import { NotificationsClient } from "../../src/notifications/notifications.clien
 import { UserClient } from "../../src/user/user.client";
 import { FilesClient } from "../../src/files/files.client";
 import { LinkPreviewService } from "../../src/link-preview/link-preview.service";
+import { TripEventBus, type TripEvent } from "../../src/live/trip-events";
 import type { Identity } from "../../src/authz/identity";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
@@ -141,6 +142,9 @@ describe("TripsService", () => {
   let users: DeepMockProxy<UserClient>;
   let files: DeepMockProxy<FilesClient>;
   let linkPreviews: DeepMockProxy<LinkPreviewService>;
+  // Real, not mocked: the bus is a pure in-process emitter with no I/O, so
+  // using it directly lets a test assert on what subscribers actually receive.
+  let live: TripEventBus;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
@@ -150,6 +154,7 @@ describe("TripsService", () => {
     users = mockDeep<UserClient>();
     files = mockDeep<FilesClient>();
     linkPreviews = mockDeep<LinkPreviewService>();
+    live = new TripEventBus();
     users.findUsername.mockResolvedValue("owner");
     destinations.describe.mockReturnValue(DESTINATION_INFO);
     sharing.listMembersAsService.mockResolvedValue([]);
@@ -162,6 +167,7 @@ describe("TripsService", () => {
       users,
       files,
       linkPreviews,
+      live,
     );
   });
 
@@ -625,6 +631,8 @@ describe("TripsService", () => {
       expect(linkPreviews.resolveInBackground).toHaveBeenCalledWith(
         "link-1",
         "https://www.instagram.com/p/ABC123/",
+        // The settle hook — how the finished card reaches open threads.
+        expect.any(Function),
       );
       // PENDING is what the thread renders a placeholder against; the image
       // route is only offered once the unfurl has actually found one.
@@ -1260,6 +1268,103 @@ describe("TripsService", () => {
         service.revokeAccess("owner-1", req, "trip-1", "share-1"),
       ).rejects.toThrow(NotFoundException);
       expect(sharing.revokeShare).not.toHaveBeenCalled();
+    });
+  });
+  describe("live events", () => {
+    let published: TripEvent[];
+
+    beforeEach(() => {
+      published = [];
+      live.subscribe("trip-1", (event) => published.push(event));
+    });
+
+    it("publishes a proposal to everyone with the trip open", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.count.mockResolvedValue(0);
+      prisma.proposal.create.mockResolvedValue(makeProposal() as never);
+
+      await service.createProposal(owner, req, "trip-1", { lat: 1, lng: 2 });
+
+      expect(published).toEqual([
+        {
+          type: "proposal.created",
+          actorUserId: "owner-1",
+          proposalId: "proposal-1",
+        },
+      ]);
+    });
+
+    it("publishes a vote change", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.vote.upsert.mockResolvedValue({} as never);
+
+      await service.castVote(owner, req, "trip-1", "proposal-1", {
+        value: "up",
+      });
+
+      expect(published).toEqual([
+        {
+          type: "vote.changed",
+          actorUserId: "owner-1",
+          proposalId: "proposal-1",
+        },
+      ]);
+    });
+
+    it("publishes the lock so nobody keeps voting on a decided trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ status: "LOCKED", lockedProposalId: "proposal-1" }) as never,
+      );
+
+      await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+
+      expect(published).toEqual([
+        {
+          type: "trip.locked",
+          actorUserId: "owner-1",
+          proposalId: "proposal-1",
+        },
+      ]);
+    });
+
+    it("publishes a finished unfurl, which no request is waiting on", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({
+          links: [{ id: "link-1", url: "https://example.com/x" }],
+        }) as never,
+      );
+
+      await service.addComment(owner, req, "trip-1", "proposal-1", {
+        body: "look at https://example.com/x",
+      });
+      // The service hands the unfurl a settle hook rather than awaiting it.
+      const settle = linkPreviews.resolveInBackground.mock.calls[0]?.[2];
+      settle?.();
+
+      expect(published.map((e) => e.type)).toEqual([
+        "comment.added",
+        "comment.link.resolved",
+      ]);
+    });
+
+    it("still completes the mutation when a subscriber throws", async () => {
+      // Every emit sits after the write it describes — a broken client socket
+      // must not turn a stored vote into a 500.
+      live.subscribe("trip-1", () => {
+        throw new Error("socket gone");
+      });
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.vote.upsert.mockResolvedValue({} as never);
+
+      await expect(
+        service.castVote(owner, req, "trip-1", "proposal-1", { value: "up" }),
+      ).resolves.toBeUndefined();
     });
   });
 });

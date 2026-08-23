@@ -312,6 +312,49 @@ already-stored card keeps making outbound requests. Every numeric setting must
 be a positive integer — the service refuses to start otherwise, since a value
 like `5mb` parses to `NaN` and would silently remove a cap rather than fail.
 
+## Live channel: presence and push updates
+
+A trip is planned by several people at once, so the page does not have to be
+reloaded to find out what changed. Two routes carry it:
+
+| Route | Direction | Purpose |
+| --- | --- | --- |
+| `GET /:tripId/events` | server → client | Server-sent events: presence snapshots and every mutation any member makes |
+| `POST /:tripId/presence` | client → server | Heartbeat, and what this viewer currently has open |
+
+SSE rather than a WebSocket: the traffic is one-directional, and a plain `GET`
+passes the existing Traefik + oauth2-proxy cookie gate with no upgrade handling
+— the reverse direction is one small POST. Traefik's `vacations` service sets
+`responseForwarding.flushInterval: 100ms` so frames are not buffered on the way
+out.
+
+**Payloads are ids, never rows.** A client that hears `vote.changed` re-fetches
+the trip. That keeps the per-viewer shaping the read endpoints already do —
+`myVote`, `voters` withheld under `anonymousVoting`, distances against that
+viewer's own `?origin=` override — correct, instead of serialising a different
+body per subscriber. `actorUserId` lets a client skip the echo of its own action.
+
+**Presence is in-memory and per-process** (`src/live/presence.registry.ts`).
+There is nothing worth persisting: if the process holding the sockets dies, the
+clients reconnect and re-announce. It is keyed by connection rather than by
+user, so one member with two tabs open is genuinely looking at two things and
+closing one does not remove them. A connection with no heartbeat for
+`PRESENCE_TTL_MS` (45s) is swept and its response closed, which makes the client
+reconnect and re-join.
+
+This does mean the roster and the fan-out are per-replica. nexus-vacations runs
+a single container; scaling it out needs a shared bus behind `TripEventBus`
+before either would be correct.
+
+**Authorization.** Membership is checked at connect, and again every 5 minutes
+on the open stream — a stream can otherwise outlive a revoked share by hours.
+The stream sends a `revoked` frame and closes when it does. The heartbeat POST
+deliberately skips the check: its connection id was minted by this process after
+a membership check, is scoped to one trip, and is refused for any other
+identity, so re-checking would put a nexus-sharing round-trip on a
+20s-per-viewer loop. A stale id gets `410 Gone`, whose meaning to the client is
+"reopen the stream", not "retry the beat".
+
 ## API
 
 See `/docs` (Swagger) once running, or `src/trips/trips.controller.ts`.

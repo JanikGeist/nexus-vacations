@@ -28,21 +28,14 @@ import { CastVoteDto } from "./dto/cast-vote.dto";
 import { LockTripDto } from "./dto/lock-trip.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
 import { SearchPlacesDto } from "./dto/search-places.dto";
-
-// Traefik strips the whole `/api/vacations` prefix, so the primary resource is
-// mounted at the root (`/api/vacations` -> list). Ids are UUIDs; `:tripId`,
-// `:proposalId`, and `:commentId` are all constrained to a UUID shape so the
-// sibling health controller served under the same stripped prefix (/health) is
-// never captured as a trip id, regardless of controller registration order
-// (mirrors nexus-todos).
-const UUID =
-  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const TRIP_ID = `:tripId(${UUID})`;
-const PROPOSAL_ID = `:proposalId(${UUID})`;
-const COMMENT_ID = `:commentId(${UUID})`;
-const ATTACHMENT_ID = `:attachmentId(${UUID})`;
-const LINK_ID = `:linkId(${UUID})`;
-const SHARE_ID = `:shareId(${UUID})`;
+import {
+  ATTACHMENT_ID,
+  COMMENT_ID,
+  LINK_ID,
+  PROPOSAL_ID,
+  SHARE_ID,
+  TRIP_ID,
+} from "./route-params";
 
 @Controller("")
 @UseGuards(ForwardedIdentityGuard)
