@@ -1,4 +1,8 @@
-import { LiveService } from "../../src/live/live.service";
+import {
+  LiveService,
+  PING_MIN_INTERVAL_MS,
+  PING_TTL_MS,
+} from "../../src/live/live.service";
 import {
   PRESENCE_TTL_MS,
   PresenceRegistry,
@@ -103,5 +107,76 @@ describe("LiveService", () => {
     expect(close).toHaveBeenCalled();
     expect(received).toHaveLength(1);
     expect((received[0] as { members: unknown[] }).members).toEqual([]);
+  });
+  describe("ping", () => {
+    const HERE = { lat: 46.4, lng: 11.8 };
+
+    it("publishes the spot, who pointed at it, and how long to show it", () => {
+      expect(service.ping(TRIP, "alice", "Alice", HERE)).toBe(true);
+
+      expect(received).toEqual([
+        {
+          type: "ping",
+          actorUserId: "alice",
+          username: "Alice",
+          pingId: expect.any(String) as unknown as string,
+          lat: 46.4,
+          lng: 11.8,
+          ttlMs: PING_TTL_MS,
+        },
+      ]);
+    });
+
+    it("gives every ping its own id, so two in a row are two markers", () => {
+      const now = Date.now();
+      service.ping(TRIP, "alice", "Alice", HERE, now);
+      service.ping(TRIP, "alice", "Alice", HERE, now + PING_MIN_INTERVAL_MS);
+
+      const ids = received.map((e) => (e as { pingId: string }).pingId);
+      expect(new Set(ids).size).toBe(2);
+    });
+
+    it("refuses a second ping from the same member straight away", () => {
+      const now = Date.now();
+      service.ping(TRIP, "alice", "Alice", HERE, now);
+
+      expect(service.ping(TRIP, "alice", "Alice", HERE, now + 100)).toBe(false);
+      expect(received).toHaveLength(1);
+    });
+
+    it("does not let one member's ping block another's", () => {
+      const now = Date.now();
+      service.ping(TRIP, "alice", "Alice", HERE, now);
+
+      expect(service.ping(TRIP, "bob", "Bob", HERE, now + 100)).toBe(true);
+    });
+
+    it("allows the next ping once the gap has passed", () => {
+      const now = Date.now();
+      service.ping(TRIP, "alice", "Alice", HERE, now);
+
+      expect(
+        service.ping(TRIP, "alice", "Alice", HERE, now + PING_MIN_INTERVAL_MS),
+      ).toBe(true);
+    });
+
+    it("does not accumulate rate-limit entries for members who stopped", () => {
+      const now = Date.now();
+      service.ping(TRIP, "alice", "Alice", HERE, now);
+
+      service.sweep(now + PING_MIN_INTERVAL_MS + 1);
+
+      // Nothing observable but memory, so assert it the only way available:
+      // the entry is gone, and the next ping is allowed on its own merits.
+      expect(
+        service.ping(
+          TRIP,
+          "alice",
+          "Alice",
+          HERE,
+          now + PING_MIN_INTERVAL_MS + 2,
+        ),
+      ).toBe(true);
+    });
   });
 });

@@ -346,6 +346,24 @@ This does mean the roster and the fan-out are per-replica. nexus-vacations runs
 a single container; scaling it out needs a shared bus behind `TripEventBus`
 before either would be correct.
 
+### Pings
+
+`POST /:tripId/ping` with `{ lat, lng }` puts a transient marker on every open
+map in the trip. Nothing is stored — a ping that arrives after you close the tab
+never happened, which is exactly what separates it from a proposal: it is a
+gesture for people planning together ("what about here?"), not a candidate to be
+voted on.
+
+It is the one event that carries its own content rather than an id, because
+there is no row for a recipient to go and read. Any member may ping, read-only
+ones included, on the same reasoning that lets them comment: it changes nothing
+about the trip. One ping per member per second (`PING_MIN_INTERVAL_MS`) — a ping
+costs nothing to send and appears on every screen in the trip, so that limit is
+the only thing protecting the people watching. Over it, `429`.
+
+Clients drop the marker after `PING_TTL_MS` (30s), which the event carries so
+the policy stays server-side.
+
 **Authorization.** Membership is checked at connect, and again every 5 minutes
 on the open stream — a stream can otherwise outlive a revoked share by hours.
 The stream sends a `revoked` frame and closes when it does. The heartbeat POST

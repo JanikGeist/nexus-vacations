@@ -4,6 +4,7 @@ import {
   Get,
   GoneException,
   HttpCode,
+  HttpException,
   Logger,
   Param,
   Post,
@@ -21,6 +22,7 @@ import { TRIP_ID } from "../trips/route-params";
 import { LiveService } from "./live.service";
 import { TripEventBus, type TripEvent } from "./trip-events";
 import { toPresenceView, UpdatePresenceDto } from "./dto/update-presence.dto";
+import { CreatePingDto } from "./dto/create-ping.dto";
 
 /** Comment frames that keep the connection (and any proxy on it) warm. */
 const KEEPALIVE_MS = 20_000;
@@ -162,6 +164,37 @@ export class LiveController {
       // 410 rather than 404: this names a connection that is gone, and the
       // client's move is to reopen the stream, not to retry the beat.
       throw new GoneException("Unknown connection — reopen the event stream");
+    }
+  }
+
+  /**
+   * "Look at this spot" — a point on the map, shown to everyone in the trip and
+   * then forgotten.
+   *
+   * Nothing is written down, which is what separates it from a proposal: it is
+   * a gesture for people planning together in the same room, not a candidate to
+   * be voted on. Any member may ping, including a read-only one — the same rule
+   * comments follow, and for the same reason: it changes nothing about the trip.
+   */
+  @Post(`${TRIP_ID}/ping`)
+  @HttpCode(202)
+  async ping(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Body() dto: CreatePingDto,
+  ): Promise<void> {
+    await this.trips.assertMember(identity, req, tripId);
+
+    const sent = this.live.ping(
+      tripId,
+      identity.userId,
+      identity.username || identity.userId,
+      { lat: dto.lat, lng: dto.lng },
+    );
+
+    if (!sent) {
+      throw new HttpException("Slow down — one ping at a time", 429);
     }
   }
 }
