@@ -1,0 +1,214 @@
+import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
+import type { AddressInfo } from "node:net";
+import { LiveController } from "../../src/live/live.controller";
+import { LiveModule } from "../../src/live/live.module";
+import { TripsService } from "../../src/trips/trips.service";
+import { TripEventBus } from "../../src/live/trip-events";
+
+const TRIP = "11111111-1111-4111-8111-111111111111";
+const HEADERS = {
+  "x-auth-request-user": "alice",
+  "x-auth-request-preferred-username": "Alice",
+  "x-auth-request-email": "alice@example.com",
+};
+
+/**
+ * The live channel over a real HTTP server, because the parts most likely to
+ * break are the ones a unit test cannot see: the SSE framing on the wire, the
+ * guard, the UUID route constraints, and the global ValidationPipe (which is
+ * `forbidNonWhitelisted`, so the presence body has to match exactly).
+ */
+describe("live channel over HTTP", () => {
+  let app: INestApplication;
+  let trips: DeepMockProxy<TripsService>;
+  let bus: TripEventBus;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    trips = mockDeep<TripsService>();
+    trips.assertMember.mockResolvedValue({ owner: true, write: true });
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [LiveModule],
+      controllers: [LiveController],
+      // TripsService is supplied directly rather than imported: the controller
+      // only needs its membership check, and pulling in TripsModule would drag
+      // Prisma and every outbound client along for a wire-format test.
+      providers: [{ provide: TripsService, useValue: trips }],
+    }).compile();
+
+    // Mirrors main.ts, so the DTO behaves here as it does in production.
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    bus = app.get(TripEventBus);
+    await app.listen(0);
+
+    const { port } = app.getHttpServer().address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterAll(async () => {
+    for (const controller of openStreams) controller.abort();
+    await app.close();
+  });
+
+  /** Aborted in afterAll so a failed assertion cannot leave the server holding a socket. */
+  const openStreams: AbortController[] = [];
+
+  /**
+   * Opens the stream, waits until it is really subscribed (its own `ready`
+   * frame is the proof), runs `afterReady`, then reads on until `until` holds.
+   *
+   * The wait is the point: publishing before the subscription lands is a race
+   * the test would lose silently, with the frame going nowhere.
+   */
+  async function openStream(
+    until: (text: string) => boolean,
+    afterReady?: () => void,
+  ): Promise<{ text: string; contentType: string | null }> {
+    const controller = new AbortController();
+    openStreams.push(controller);
+    const res = await fetch(`${baseUrl}/${TRIP}/events`, {
+      headers: HEADERS,
+      signal: controller.signal,
+    });
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const readMore = async (done: (t: string) => boolean): Promise<void> => {
+      while (!done(text)) {
+        const chunk = await reader.read();
+        if (chunk.done) return;
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+
+    await readMore((t) => t.includes("event: ready"));
+    afterReady?.();
+    await readMore(until);
+
+    controller.abort();
+    return { text, contentType: res.headers.get("content-type") };
+  }
+
+  /** The connection id the stream handed the client in its opening frame. */
+  function connectionIdFrom(text: string): string {
+    return (
+      JSON.parse(/event: ready\ndata: (.*)\n/.exec(text)![1]!) as {
+        connectionId: string;
+      }
+    ).connectionId;
+  }
+
+  it("serves an event stream that opens with a usable connection id", async () => {
+    const stream = await openStream((t) => t.includes("event: presence"));
+
+    expect(stream.contentType).toContain("text/event-stream");
+    // The client's retry hint, then the two frames it needs to start.
+    expect(stream.text).toContain("retry: 3000");
+    expect(stream.text).toContain("event: ready");
+    expect(stream.text).toContain("event: presence");
+
+    expect(connectionIdFrom(stream.text)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("pushes a mutation to a listening client as its own frame", async () => {
+    const stream = await openStream(
+      (t) => t.includes("event: vote.changed"),
+      () =>
+        bus.emit(TRIP, {
+          type: "vote.changed",
+          actorUserId: "bob",
+          proposalId: "p1",
+        }),
+    );
+
+    expect(stream.text).toContain(
+      `event: vote.changed\ndata: {"type":"vote.changed","actorUserId":"bob","proposalId":"p1"}`,
+    );
+  });
+
+  it("rejects a request with no identity headers", async () => {
+    const res = await fetch(`${baseUrl}/${TRIP}/events`);
+
+    expect(res.status).toBe(401);
+    await res.body?.cancel();
+  });
+
+  it("does not capture /health as a trip id", async () => {
+    // The UUID route constraint is the only thing standing between the sibling
+    // health route and this controller's catch-all-looking paths.
+    const res = await fetch(`${baseUrl}/health/events`, { headers: HEADERS });
+
+    expect(res.status).toBe(404);
+    await res.body?.cancel();
+  });
+
+  describe("presence", () => {
+    it("accepts a heartbeat for a live connection", async () => {
+      const stream = await openStream((t) => t.includes("event: presence"));
+
+      const res = await fetch(`${baseUrl}/${TRIP}/presence`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({
+          connectionId: connectionIdFrom(stream.text),
+          view: {
+            kind: "composing",
+            id: "22222222-2222-4222-8222-222222222222",
+          },
+        }),
+      });
+
+      expect(res.status).toBe(204);
+    });
+
+    it("tells a client with a stale connection id to reopen the stream", async () => {
+      const res = await fetch(`${baseUrl}/${TRIP}/presence`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({
+          connectionId: "33333333-3333-4333-8333-333333333333",
+          view: { kind: "trip" },
+        }),
+      });
+
+      expect(res.status).toBe(410);
+    });
+
+    it("rejects a view kind it does not know", async () => {
+      const res = await fetch(`${baseUrl}/${TRIP}/presence`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({
+          connectionId: "33333333-3333-4333-8333-333333333333",
+          view: { kind: "spying" },
+        }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("rejects a scoped view with no id", async () => {
+      const res = await fetch(`${baseUrl}/${TRIP}/presence`, {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({
+          connectionId: "33333333-3333-4333-8333-333333333333",
+          view: { kind: "proposal" },
+        }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+  });
+});

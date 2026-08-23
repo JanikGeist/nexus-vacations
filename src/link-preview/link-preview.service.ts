@@ -54,14 +54,37 @@ export class LinkPreviewService {
    * third-party site that is slow, hostile or simply down. Every outcome ends
    * as a status on the row, so nothing here rethrows.
    */
-  resolveInBackground(linkId: string, url: string): void {
+  resolveInBackground(
+    linkId: string,
+    url: string,
+    /**
+     * Run once the row has reached READY or FAILED, however it got there — the
+     * hook the live channel uses to tell open threads to re-read the card.
+     * Never given a reason to distinguish the two: the client re-fetches the
+     * comment either way.
+     */
+    onSettled?: () => void,
+  ): void {
+    const settle = (): void => {
+      if (!onSettled) return;
+      try {
+        onSettled();
+      } catch (err: unknown) {
+        this.logger.warn(`Unfurl settle hook for ${url} threw: ${String(err)}`);
+      }
+    };
+
     if (!LINK_PREVIEW_ENABLED) {
-      void this.markFailed(linkId, "link previews are disabled");
+      void this.markFailed(linkId, "link previews are disabled").finally(
+        settle,
+      );
       return;
     }
-    void this.resolveNow(linkId, url).catch((err: unknown) => {
-      this.logger.error(`Unfurl of ${url} crashed: ${String(err)}`);
-    });
+    void this.resolveNow(linkId, url)
+      .catch((err: unknown) => {
+        this.logger.error(`Unfurl of ${url} crashed: ${String(err)}`);
+      })
+      .finally(settle);
   }
 
   /** The awaited form, so tests do not have to race a floating promise. */

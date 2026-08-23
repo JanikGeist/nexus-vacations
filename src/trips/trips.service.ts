@@ -34,6 +34,7 @@ import {
   type PreviewImage,
 } from "../link-preview/link-preview.service";
 import { extractFirstUrl } from "../link-preview/extract-urls";
+import { TripEventBus } from "../live/trip-events";
 
 export interface Access {
   owner: boolean;
@@ -134,6 +135,7 @@ export class TripsService {
     private readonly users: UserClient,
     private readonly files: FilesClient,
     private readonly linkPreviews: LinkPreviewService,
+    private readonly live: TripEventBus,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -226,10 +228,12 @@ export class TripsService {
     dto: UpdateTripDto,
   ): Promise<Trip> {
     const trip = await this.getOwnedTrip(ownerUserId, tripId);
-    return this.prisma.trip.update({
+    const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { name: dto.name },
     });
+    this.live.emit(trip.id, { type: "trip.renamed", actorUserId: ownerUserId });
+    return updated;
   }
 
   /**
@@ -263,6 +267,10 @@ export class TripsService {
 
     await this.prisma.trip.delete({ where: { id: trip.id } });
 
+    // Anyone with the trip open is now looking at something that no longer
+    // exists; the frame is what sends them back to the list.
+    this.live.emit(trip.id, { type: "trip.deleted", actorUserId: ownerUserId });
+
     for (const member of members) {
       this.notifyUser(member.userId, {
         channels: ["browser", "ntfy"],
@@ -280,7 +288,7 @@ export class TripsService {
     dto: UpdateTripSettingsDto,
   ): Promise<Trip> {
     const trip = await this.getOwnedTrip(ownerUserId, tripId);
-    return this.prisma.trip.update({
+    const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: {
         ...(dto.maxProposalsPerUser !== undefined
@@ -296,6 +304,12 @@ export class TripsService {
           : {}),
       },
     });
+
+    this.live.emit(trip.id, {
+      type: "trip.settings.changed",
+      actorUserId: ownerUserId,
+    });
+    return updated;
   }
 
   async lock(
@@ -316,6 +330,12 @@ export class TripsService {
       data: { status: "LOCKED", lockedProposalId: proposal.id },
     });
 
+    this.live.emit(trip.id, {
+      type: "trip.locked",
+      actorUserId: ownerUserId,
+      proposalId: proposal.id,
+    });
+
     this.notifyAllMembers(updated, ownerUserId, {
       channels: ["browser", "ntfy"],
       title: `${trip.name}: decision locked in`,
@@ -332,6 +352,11 @@ export class TripsService {
     const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { status: "PLANNING", lockedProposalId: null },
+    });
+
+    this.live.emit(trip.id, {
+      type: "trip.unlocked",
+      actorUserId: ownerUserId,
     });
 
     this.notifyAllMembers(updated, ownerUserId, {
@@ -379,6 +404,12 @@ export class TripsService {
       include: proposalInclude,
     });
 
+    this.live.emit(trip.id, {
+      type: "proposal.created",
+      actorUserId: identity.userId,
+      proposalId: proposal.id,
+    });
+
     this.notifyAllMembers(trip, identity.userId, {
       channels: ["browser", "ntfy"],
       title: `New proposal for ${trip.name}`,
@@ -416,6 +447,12 @@ export class TripsService {
     }
 
     await this.prisma.proposal.delete({ where: { id: proposalId } });
+
+    this.live.emit(trip.id, {
+      type: "proposal.deleted",
+      actorUserId: identity.userId,
+      proposalId,
+    });
   }
 
   async castVote(
@@ -439,6 +476,12 @@ export class TripsService {
       create: { proposalId, userId: identity.userId, username, value },
       update: { value, username },
     });
+
+    this.live.emit(trip.id, {
+      type: "vote.changed",
+      actorUserId: identity.userId,
+      proposalId,
+    });
   }
 
   async removeVote(
@@ -456,6 +499,12 @@ export class TripsService {
 
     await this.prisma.vote.deleteMany({
       where: { proposalId, userId: identity.userId },
+    });
+
+    this.live.emit(trip.id, {
+      type: "vote.changed",
+      actorUserId: identity.userId,
+      proposalId,
     });
   }
 
@@ -512,7 +561,24 @@ export class TripsService {
     // response. The row starts PENDING and the thread re-reads it once the
     // unfurl lands.
     const link = comment.links[0];
-    if (link) this.unfurlInBackground(link.id, link.url);
+    if (link) {
+      this.unfurlInBackground(link.id, link.url, () => {
+        this.live.emit(trip.id, {
+          type: "comment.link.resolved",
+          actorUserId: null,
+          proposalId,
+          commentId: comment.id,
+          linkId: link.id,
+        });
+      });
+    }
+
+    this.live.emit(trip.id, {
+      type: "comment.added",
+      actorUserId: identity.userId,
+      proposalId,
+      commentId: comment.id,
+    });
 
     // Narrower than proposals/locks: only the proposal's author is notified,
     // not the whole trip — a comment thread paging every member would be noisy.
@@ -737,6 +803,13 @@ export class TripsService {
     }
 
     await this.prisma.comment.delete({ where: { id: commentId } });
+
+    this.live.emit(trip.id, {
+      type: "comment.deleted",
+      actorUserId: identity.userId,
+      proposalId,
+      commentId,
+    });
   }
 
   /** Any member (owner or active share) can see the trip's access roster. */
@@ -798,6 +871,11 @@ export class TripsService {
 
     await this.sharing.revokeShare(req, shareId);
 
+    this.live.emit(trip.id, {
+      type: "access.changed",
+      actorUserId: ownerUserId,
+    });
+
     this.notifyUser(share.granteeUserId, {
       channels: ["browser", "ntfy"],
       title: "Access removed",
@@ -813,6 +891,22 @@ export class TripsService {
         "Trip is locked — a decision has already been made",
       );
     }
+  }
+
+  /**
+   * The membership check on its own, for callers that only need the gate and
+   * not the resource — the live event stream, which must authorise a viewer at
+   * connect and then again periodically while the connection stays open.
+   */
+  async assertMember(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+  ): Promise<Access> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    return access;
   }
 
   /** Owner has full access; anyone else needs an active nexus-sharing Share. */
@@ -883,9 +977,13 @@ export class TripsService {
    * it because of a third-party website. `resolveInBackground` is written not
    * to throw; this is the boundary that keeps that true if it ever changes.
    */
-  private unfurlInBackground(linkId: string, url: string): void {
+  private unfurlInBackground(
+    linkId: string,
+    url: string,
+    onSettled?: () => void,
+  ): void {
     try {
-      this.linkPreviews.resolveInBackground(linkId, url);
+      this.linkPreviews.resolveInBackground(linkId, url, onSettled);
     } catch (err: unknown) {
       this.logger.warn(`Failed to start unfurl of ${url}: ${String(err)}`);
     }
