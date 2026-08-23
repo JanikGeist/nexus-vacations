@@ -29,6 +29,11 @@ import type { CastVoteDto } from "./dto/cast-vote.dto";
 import type { LockTripDto } from "./dto/lock-trip.dto";
 import type { CreateCommentDto } from "./dto/create-comment.dto";
 import { FilesClient, type FileStream } from "../files/files.client";
+import {
+  LinkPreviewService,
+  type PreviewImage,
+} from "../link-preview/link-preview.service";
+import { extractFirstUrl } from "../link-preview/extract-urls";
 
 export interface Access {
   owner: boolean;
@@ -50,6 +55,7 @@ export interface TripListItem extends Trip {
 
 const commentInclude = {
   attachments: { orderBy: { position: "asc" } },
+  links: { orderBy: { createdAt: "asc" } },
 } satisfies Prisma.CommentInclude;
 type CommentRow = Prisma.CommentGetPayload<{ include: typeof commentInclude }>;
 
@@ -67,6 +73,28 @@ export interface CommentAttachmentView {
   url: string;
 }
 
+/**
+ * An unfurled link as the browser sees it.
+ *
+ * The origin's own image URL is deliberately not part of this shape, for the
+ * same reason the nexus-files id is left out of an attachment: `imageUrl`
+ * points back at this service instead. That keeps hotlink protection and
+ * expiring CDN signatures out of the browser's way — and means reading a trip
+ * thread never makes a member's browser talk to Instagram, which would hand
+ * their IP to Meta just for scrolling.
+ */
+export interface CommentLinkView {
+  id: string;
+  /** Where the card goes when clicked — the URL as posted. */
+  url: string;
+  status: string;
+  siteName: string | null;
+  title: string | null;
+  description: string | null;
+  /** Null when the unfurl found no image; otherwise a route on this service. */
+  imageUrl: string | null;
+}
+
 export interface CommentView {
   id: string;
   proposalId: string;
@@ -75,6 +103,7 @@ export interface CommentView {
   body: string;
   createdAt: Date;
   attachments: CommentAttachmentView[];
+  links: CommentLinkView[];
 }
 
 /** An attachment's bytes plus the name to serve them under. */
@@ -104,6 +133,7 @@ export class TripsService {
     private readonly notifications: NotificationsClient,
     private readonly users: UserClient,
     private readonly files: FilesClient,
+    private readonly linkPreviews: LinkPreviewService,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -461,6 +491,10 @@ export class TripsService {
       fileIds,
     );
 
+    // One card per comment, as a messenger does: a comment pasting five links
+    // would otherwise bury the thread under five cards.
+    const linkUrl = extractFirstUrl(body);
+
     const comment = await this.prisma.comment.create({
       data: {
         proposalId,
@@ -468,9 +502,17 @@ export class TripsService {
         username: identity.username || identity.userId,
         body,
         attachments: { create: attachments },
+        links: { create: linkUrl ? [{ url: linkUrl }] : [] },
       },
       include: commentInclude,
     });
+
+    // Fire-and-forget, exactly like the notification below: the comment is
+    // already stored, and a slow or unreachable site must not hold up the
+    // response. The row starts PENDING and the thread re-reads it once the
+    // unfurl lands.
+    const link = comment.links[0];
+    if (link) this.unfurlInBackground(link.id, link.url);
 
     // Narrower than proposals/locks: only the proposal's author is notified,
     // not the whole trip — a comment thread paging every member would be noisy.
@@ -601,17 +643,72 @@ export class TripsService {
     return { ...content, filename: attachment.filename };
   }
 
+  /**
+   * Proxies one link preview's image to a trip member.
+   *
+   * The id checks mirror streamAttachment's for the same reason: without them
+   * a member of one trip could read another trip's preview by pasting its link
+   * id into their own trip's URL. Beyond that, proxying rather than handing
+   * out the origin URL is what keeps hotlink protection, expiring CDN
+   * signatures and the member's IP address out of the browser's problem space.
+   */
+  async streamLinkImage(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+    commentId: string,
+    linkId: string,
+  ): Promise<PreviewImage> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+    await this.getProposalOr404(tripId, proposalId);
+
+    const link = await this.prisma.commentLink.findUnique({
+      where: { id: linkId },
+      include: { comment: { select: { proposalId: true } } },
+    });
+    if (
+      !link ||
+      link.commentId !== commentId ||
+      link.comment.proposalId !== proposalId
+    ) {
+      throw new NotFoundException("Link preview not found");
+    }
+
+    const image = await this.linkPreviews.fetchImage(linkId);
+    // The source post can be deleted, go private, or simply stop serving the
+    // image. That is a normal outcome for a card posted weeks ago, so the
+    // caller gets a 404 to render around rather than an error.
+    if (!image) {
+      throw new NotFoundException("Preview image is no longer available");
+    }
+
+    return image;
+  }
+
   private toCommentView(tripId: string, comment: CommentRow): CommentView {
-    const { attachments, ...rest } = comment;
+    const { attachments, links, ...rest } = comment;
+    // Traefik strips /api/vacations on the way in, so it has to be put back on
+    // the way out for the browser to be able to follow these.
+    const base = `/api/vacations/${tripId}/proposals/${comment.proposalId}/comments/${comment.id}`;
     return {
       ...rest,
       attachments: attachments.map((attachment) => ({
         id: attachment.id,
         filename: attachment.filename,
         contentType: attachment.contentType,
-        // Traefik strips /api/vacations on the way in, so it has to be put
-        // back on the way out for the browser to be able to follow this.
-        url: `/api/vacations/${tripId}/proposals/${comment.proposalId}/comments/${comment.id}/attachments/${attachment.id}/content`,
+        url: `${base}/attachments/${attachment.id}/content`,
+      })),
+      links: links.map((link) => ({
+        id: link.id,
+        url: link.url,
+        status: link.status,
+        siteName: link.siteName,
+        title: link.title,
+        description: link.description,
+        imageUrl: link.imageUrl ? `${base}/links/${link.id}/image` : null,
       })),
     };
   }
@@ -776,6 +873,22 @@ export class TripsService {
           `Failed to list members for trip ${trip.id} notification fan-out: ${String(err)}`,
         );
       });
+  }
+
+  /**
+   * Kicks off an unfurl without letting it touch the response.
+   *
+   * `addComment` has already stored the comment by the time this runs, so
+   * anything escaping here would fail a request whose work is done — and fail
+   * it because of a third-party website. `resolveInBackground` is written not
+   * to throw; this is the boundary that keeps that true if it ever changes.
+   */
+  private unfurlInBackground(linkId: string, url: string): void {
+    try {
+      this.linkPreviews.resolveInBackground(linkId, url);
+    } catch (err: unknown) {
+      this.logger.warn(`Failed to start unfurl of ${url}: ${String(err)}`);
+    }
   }
 
   /** Fire-and-forget push to a single user — used for narrower, one-recipient events. */

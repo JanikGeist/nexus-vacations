@@ -216,6 +216,102 @@ EXIF rotation applied), which is also what keeps a long thread loadable.
 `DELETE`ing a comment drops its attachment rows; the underlying files stay in
 the uploader's drive, where they can delete them like any other file.
 
+### Link previews
+
+A comment body's **first** http(s) link is unfurled server-side into a preview
+card — image, title, site — so the thread shows what someone meant without
+anyone having to leave the app. One card per comment, as a messenger does; a
+comment pasting five links would otherwise bury the thread.
+
+Unfurling happens **after** the comment row is written, fire-and-forget, the
+same way notifications are sent: the link starts `PENDING`, and a slow or
+unreachable site never delays or fails posting. The row ends `READY` with what
+was found, or `FAILED` — at which point the thread renders no card at all and
+the URL simply stays a clickable link in the body, exactly as it did before
+this feature existed.
+
+Three resolvers, tried in order (`src/link-preview/resolvers/`):
+
+- **Instagram** — the case this was built for. A plain GET of a post URL
+  returns a login wall with no `og:` tags, so this fetches the public
+  `/embed/captioned/` endpoint instead and reads the image, account and
+  caption out of it. That endpoint is undocumented and Meta discourages its
+  use, so **expect it to break one day**: the failure is contained to
+  `status: FAILED` and a plain link, and nothing else in the thread notices.
+- **YouTube** — the keyless public oEmbed endpoint, which returns the same
+  fields as small JSON instead of half a megabyte of app shell, and changes
+  shape far less often than the page markup.
+- **Open Graph** — the fallback, and what does most of the work. Anything
+  publishing `og:`/`twitter:` tags — Airbnb, Booking.com, TripAdvisor, blogs
+  — previews with no site-specific code.
+
+**Only `safe-fetch.ts` may call `fetch`.** Unfurling means requesting a URL a
+member typed, from inside the Docker network where MySQL, Keycloak and every
+other service are reachable by name, so that module refuses non-http(s)
+schemes, non-web ports and URLs carrying credentials, and:
+
+- **IPv4** is a denylist — loopback, RFC1918, link-local (including the cloud
+  metadata address), CGNAT, multicast and reserved — applied to *every* address
+  a name resolves to, not just the first.
+- **IPv6 is an allowlist**, `2000::/3` global unicast, and that asymmetry is
+  deliberate. Matching IPv6 by text does not work: the URL parser re-serialises
+  `[::ffff:127.0.0.1]` into `[::ffff:7f00:1]`, so a rule looking for a dotted
+  quad never fires and loopback walks straight through. The same address has
+  several more spellings (`::7f00:1`, `2002:7f00:1::`, `64:ff9b::7f00:1`), and
+  enumerating them is a losing game — so the address is decoded to bytes and
+  anything outside global unicast is refused by construction.
+- Redirects are followed by hand so **every hop is re-checked** — a public host
+  answering `302 Location: http://nexus-user/…` is the standard way past a
+  check like this — under one deadline for the whole call.
+- Bodies are capped while reading rather than trusting `Content-Length`.
+
+`test/link-preview/safe-fetch.spec.ts` is the readable statement of all of it,
+and it asserts through `new URL` rather than on bare strings, because the
+re-serialisation above is exactly what a string-level test would hide.
+
+**Parsing is bounded too.** `resolvers/html-meta.ts` reads meta tags with
+regexes whose every quantifier has a limit, and only over the document's
+`<head>`. Unbounded, they were quadratic on hostile input: one `<meta>` tag
+padded to half a megabyte pinned the event loop for minutes, which is a denial
+of service on the whole service reachable by pasting one link into a comment.
+
+**Preview images are served as an allowlisted raster type** (`png`, `jpeg`,
+`gif`, `webp`, `avif`), never as whatever the origin's header claimed. An
+`image/` prefix test would admit `image/svg+xml`, which is a scriptable
+document — and this route serves it from the app's own origin, so opening such
+an image URL directly would run a third party's script under the SSO session.
+The response carries `X-Content-Type-Options: nosniff` and an inline
+`Content-Disposition`.
+
+Known limitation, unchanged: the guard resolves a hostname and Node resolves it
+again when it connects, so a zero-TTL name answering publicly the first time and
+privately the second would get through. Closing that means dialling the vetted
+IP and passing the hostname for SNI. The port allowlist is what bounds the
+damage today.
+
+Only the *URL* of the preview image is stored, never the bytes. The image is
+proxied through `GET
+/:id/proposals/:proposalId/comments/:commentId/links/:linkId/image`, which
+re-authorises trip membership exactly as the attachment route does and is what
+`links[].imageUrl` points at. The origin's own URL is never sent to the
+browser: it is usually a short-lived signed one, often hotlink-protected, and
+always a third party with no business learning who is reading this trip.
+Signed CDN URLs expire, which is the cost of not storing bytes — a stale one
+is re-resolved from the original link and retried once before the route 404s
+and the card drops its image.
+
+Fetched images are held in a small byte-bounded, TTL'd in-process cache, in the
+spirit of the geocoder's. The route is hit by an `<img>` tag, so without it
+every member scrolling a thread re-fetches every card from its origin, and a
+card whose image has died pays for the re-resolve each time — `Cache-Control`
+only ever covers one browser re-reading its own copy.
+
+Tunable via the `LINK_PREVIEW_*` settings in `.env.example`. `LINK_PREVIEW_ENABLED=false`
+is a real kill switch: it stops new unfurls *and* the image proxy, so no
+already-stored card keeps making outbound requests. Every numeric setting must
+be a positive integer — the service refuses to start otherwise, since a value
+like `5mb` parses to `NaN` and would silently remove a cap rather than fail.
+
 ## API
 
 See `/docs` (Swagger) once running, or `src/trips/trips.controller.ts`.

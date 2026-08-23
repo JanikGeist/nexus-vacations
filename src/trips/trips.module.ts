@@ -8,6 +8,7 @@ import { GeocodingModule } from "../geocoding/geocoding.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { UserModule } from "../user/user.module";
 import { FilesModule } from "../files/files.module";
+import { LinkPreviewModule } from "../link-preview/link-preview.module";
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { FilesModule } from "../files/files.module";
     NotificationsModule,
     UserModule,
     FilesModule,
+    LinkPreviewModule,
   ],
   controllers: [TripsController],
   providers: [TripsService],

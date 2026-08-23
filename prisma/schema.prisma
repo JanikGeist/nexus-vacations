@@ -72,6 +72,7 @@ model Comment {
 
   proposal    Proposal            @relation(fields: [proposalId], references: [id], onDelete: Cascade)
   attachments CommentAttachment[]
+  links       CommentLink[]
 
   @@index([proposalId])
   @@map("comments")
@@ -95,4 +96,33 @@ model CommentAttachment {
 
   @@index([commentId])
   @@map("comment_attachments")
+}
+
+/// A link found in a comment body, unfurled into a preview card. Resolution
+/// happens after the comment row exists, so a slow or unreachable third-party
+/// site never delays posting — `status` is what the thread renders against,
+/// and it starts out PENDING.
+model CommentLink {
+  id        String @id @default(uuid())
+  commentId String @map("comment_id")
+  /// The URL as posted, normalised (scheme and host lowercased, fragment
+  /// dropped). This is what the card links to.
+  url       String @db.VarChar(2048)
+  status    String @default("PENDING") // PENDING | READY | FAILED
+
+  siteName    String? @map("site_name") @db.VarChar(100)
+  title       String? @db.VarChar(300)
+  description String? @db.VarChar(500)
+  /// The preview image on the origin's own CDN. Deliberately never handed to
+  /// the browser — the image is proxied through this service instead, so the
+  /// URL only has to be re-resolvable, not durable.
+  imageUrl    String? @map("image_url") @db.VarChar(2048)
+
+  resolvedAt DateTime? @map("resolved_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
+  @@map("comment_links")
 }

@@ -14,6 +14,7 @@ import { DestinationsService } from "../../src/destinations/destinations.service
 import { NotificationsClient } from "../../src/notifications/notifications.client";
 import { UserClient } from "../../src/user/user.client";
 import { FilesClient } from "../../src/files/files.client";
+import { LinkPreviewService } from "../../src/link-preview/link-preview.service";
 import type { Identity } from "../../src/authz/identity";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
@@ -74,6 +75,25 @@ function makeComment(overrides: Record<string, unknown> = {}) {
     body: "Looks great!",
     createdAt: new Date(),
     attachments: [],
+    links: [],
+    ...overrides,
+  };
+}
+
+/** A link found in a comment body, before it has been unfurled. */
+function makeLink(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "link-1",
+    commentId: "comment-1",
+    url: "https://www.instagram.com/p/ABC123/",
+    status: "PENDING",
+    siteName: null,
+    title: null,
+    description: null,
+    imageUrl: null,
+    resolvedAt: null,
+    createdAt: new Date(),
+    comment: { proposalId: "proposal-1" },
     ...overrides,
   };
 }
@@ -120,6 +140,7 @@ describe("TripsService", () => {
   let notifications: DeepMockProxy<NotificationsClient>;
   let users: DeepMockProxy<UserClient>;
   let files: DeepMockProxy<FilesClient>;
+  let linkPreviews: DeepMockProxy<LinkPreviewService>;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
@@ -128,6 +149,7 @@ describe("TripsService", () => {
     notifications = mockDeep<NotificationsClient>();
     users = mockDeep<UserClient>();
     files = mockDeep<FilesClient>();
+    linkPreviews = mockDeep<LinkPreviewService>();
     users.findUsername.mockResolvedValue("owner");
     destinations.describe.mockReturnValue(DESTINATION_INFO);
     sharing.listMembersAsService.mockResolvedValue([]);
@@ -139,6 +161,7 @@ describe("TripsService", () => {
       notifications,
       users,
       files,
+      linkPreviews,
     );
   });
 
@@ -326,6 +349,7 @@ describe("TripsService", () => {
             username: "member",
             body: "Looks great!",
             attachments: { create: [] },
+            links: { create: [] },
           },
         }),
       );
@@ -569,6 +593,206 @@ describe("TripsService", () => {
           "proposal-1",
           "comment-1",
           "attachment-1",
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("unfurls the first link in a comment body", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({ links: [makeLink()] }) as never,
+      );
+
+      const view = await service.addComment(
+        member,
+        req,
+        "trip-1",
+        "proposal-1",
+        { body: "Look at this https://www.instagram.com/p/ABC123/" },
+      );
+
+      expect(prisma.comment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            links: {
+              create: [{ url: "https://www.instagram.com/p/ABC123/" }],
+            },
+          }),
+        }),
+      );
+      expect(linkPreviews.resolveInBackground).toHaveBeenCalledWith(
+        "link-1",
+        "https://www.instagram.com/p/ABC123/",
+      );
+      // PENDING is what the thread renders a placeholder against; the image
+      // route is only offered once the unfurl has actually found one.
+      expect(view.links[0]).toMatchObject({
+        status: "PENDING",
+        imageUrl: null,
+      });
+    });
+
+    it("points a resolved link's image at this service, never at the origin", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({
+          links: [
+            makeLink({
+              status: "READY",
+              imageUrl: "https://scontent.cdninstagram.com/v/t51/photo.jpg",
+            }),
+          ],
+        }) as never,
+      );
+
+      const view = await service.addComment(
+        member,
+        req,
+        "trip-1",
+        "proposal-1",
+        { body: "https://www.instagram.com/p/ABC123/" },
+      );
+
+      expect(view.links[0]?.imageUrl).toBe(
+        "/api/vacations/trip-1/proposals/proposal-1/comments/comment-1/links/link-1/image",
+      );
+      expect(JSON.stringify(view)).not.toContain("cdninstagram.com");
+    });
+
+    it("does not unfurl a comment with no link in it", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+
+      await service.addComment(member, req, "trip-1", "proposal-1", {
+        body: "Looks great!",
+      });
+
+      expect(linkPreviews.resolveInBackground).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Posting must not depend on a third-party site being reachable. The
+     * rejected-promise half of that guarantee belongs to resolveInBackground
+     * and is covered against the real implementation in its own suite; this is
+     * the synchronous boundary in addComment.
+     */
+    it("still posts the comment when the unfurler throws", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.comment.create.mockResolvedValue(
+        makeComment({ links: [makeLink()] }) as never,
+      );
+      linkPreviews.resolveInBackground.mockImplementation(() => {
+        throw new Error("instagram is down");
+      });
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          body: "https://www.instagram.com/p/ABC123/",
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it("streams a link preview image to a member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(makeLink() as never);
+      linkPreviews.fetchImage.mockResolvedValue({
+        body: Buffer.from([0xff, 0xd8]),
+        contentType: "image/jpeg",
+      });
+
+      const image = await service.streamLinkImage(
+        member,
+        req,
+        "trip-1",
+        "proposal-1",
+        "comment-1",
+        "link-1",
+      );
+
+      expect(image.contentType).toBe("image/jpeg");
+    });
+
+    it("denies a link preview image to a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(
+        service.streamLinkImage(
+          member,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "link-1",
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(linkPreviews.fetchImage).not.toHaveBeenCalled();
+    });
+
+    /** Same trap as the attachment route: the ids have to line up. */
+    it("404s a link preview reached through the wrong comment", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(
+        makeLink({ commentId: "another-comment" }) as never,
+      );
+
+      await expect(
+        service.streamLinkImage(
+          owner,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "link-1",
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(linkPreviews.fetchImage).not.toHaveBeenCalled();
+    });
+
+    it("404s a link preview reached through the wrong proposal", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(
+        makeLink({ comment: { proposalId: "another-proposal" } }) as never,
+      );
+
+      await expect(
+        service.streamLinkImage(
+          owner,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "link-1",
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("404s when the source has stopped serving the image", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(makeLink() as never);
+      linkPreviews.fetchImage.mockResolvedValue(null);
+
+      await expect(
+        service.streamLinkImage(
+          owner,
+          req,
+          "trip-1",
+          "proposal-1",
+          "comment-1",
+          "link-1",
         ),
       ).rejects.toThrow(NotFoundException);
     });

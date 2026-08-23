@@ -41,6 +41,7 @@ const TRIP_ID = `:tripId(${UUID})`;
 const PROPOSAL_ID = `:proposalId(${UUID})`;
 const COMMENT_ID = `:commentId(${UUID})`;
 const ATTACHMENT_ID = `:attachmentId(${UUID})`;
+const LINK_ID = `:linkId(${UUID})`;
 const SHARE_ID = `:shareId(${UUID})`;
 
 @Controller("")
@@ -254,11 +255,57 @@ export class TripsController {
       "Content-Disposition",
       `inline; filename="${encodeURIComponent(content.filename)}"`,
     );
+    res.setHeader("X-Content-Type-Options", "nosniff");
     // Short on purpose: this route is where a revoked share stops working, so
     // a long-lived cached copy would outlive the access that produced it.
     res.setHeader("Cache-Control", "private, max-age=300");
 
     content.body.pipe(res);
+  }
+
+  /**
+   * Serves the image of an unfurled link to any member of the trip.
+   *
+   * Sitting between the browser and the origin is the whole point rather than
+   * an accident of reusing the attachment pattern: the origin's URL is often
+   * a short-lived signed one, frequently hotlink-protected, and always a third
+   * party that has no business learning who is reading this trip.
+   */
+  @Get(
+    `${TRIP_ID}/proposals/${PROPOSAL_ID}/comments/${COMMENT_ID}/links/${LINK_ID}/image`,
+  )
+  async linkPreviewImage(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("proposalId") proposalId: string,
+    @Param("commentId") commentId: string,
+    @Param("linkId") linkId: string,
+    @Res() res: Response,
+  ) {
+    const image = await this.trips.streamLinkImage(
+      identity,
+      req,
+      tripId,
+      proposalId,
+      commentId,
+      linkId,
+    );
+
+    res.setHeader("Content-Type", image.contentType);
+    res.setHeader("Content-Length", String(image.body.byteLength));
+    // The bytes come from a third party, on this service's own origin. nosniff
+    // stops a browser second-guessing the (allowlisted) type into something
+    // scriptable, and the disposition keeps it a picture rather than a page.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "inline");
+    // Same reasoning as the attachment route: this is where a revoked share
+    // stops working, so the cached copy must not outlive the access that
+    // produced it. It is still long enough to keep a thread from re-fetching
+    // the same image from the origin on every scroll.
+    res.setHeader("Cache-Control", "private, max-age=300");
+
+    res.end(image.body);
   }
 
   @Get(`${TRIP_ID}/access`)
