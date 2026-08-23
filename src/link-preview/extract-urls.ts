@@ -1,13 +1,8 @@
 import { MAX_URL } from "./link-preview.config";
 
-/**
- * Characters that commonly sit right after a URL in prose but are almost never
- * meant as part of it — "look at https://x.com/y." should not unfurl a path
- * ending in a full stop.
- */
-const TRAILING_JUNK = /[.,;:!?'"）)\]}>]+$/;
-
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
+
+export { trimTrailingPunctuation };
 
 /**
  * The first http(s) URL in a comment body, normalised, or null.
@@ -17,7 +12,7 @@ const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
  */
 export function extractFirstUrl(body: string): string | null {
   for (const match of body.matchAll(URL_PATTERN)) {
-    const candidate = match[0].replace(TRAILING_JUNK, "");
+    const candidate = trimTrailingPunctuation(match[0]);
     const normalised = normaliseUrl(candidate);
     if (normalised) return normalised;
   }
@@ -45,4 +40,53 @@ export function normaliseUrl(raw: string): string | null {
 
   const normalised = url.toString();
   return normalised.length <= MAX_URL ? normalised : null;
+}
+
+/** Closers that might end the URL, paired with the opener that keeps them. */
+const BRACKETS: Record<string, string> = {
+  ")": "(",
+  "）": "（",
+  "]": "[",
+  "}": "{",
+  ">": "<",
+};
+
+const SENTENCE_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", "'", '"']);
+
+/**
+ * Strips punctuation that ended the sentence rather than the URL.
+ *
+ * A trailing bracket is only dropped when nothing in the URL opened it —
+ * "see https://x.com/a)" loses the bracket, but
+ * "https://en.wikipedia.org/wiki/Lisbon_(disambiguation)" keeps it. Without
+ * the pairing check a Wikipedia disambiguation link, or a Maps URL with a
+ * parenthesised segment, silently unfurls and links to a 404.
+ */
+function trimTrailingPunctuation(url: string): string {
+  let end = url.length;
+
+  while (end > 0) {
+    const char = url[end - 1] as string;
+
+    if (SENTENCE_PUNCTUATION.has(char)) {
+      end--;
+      continue;
+    }
+
+    const opener = BRACKETS[char];
+    if (opener !== undefined) {
+      const slice = url.slice(0, end);
+      const opened = slice.split(opener).length - 1;
+      const closed = slice.split(char).length - 1;
+      // More closers than openers means this one is not ours.
+      if (closed > opened) {
+        end--;
+        continue;
+      }
+    }
+
+    break;
+  }
+
+  return url.slice(0, end);
 }

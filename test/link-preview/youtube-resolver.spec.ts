@@ -18,6 +18,19 @@ describe("youtubeResolver.matches", () => {
       youtubeResolver.matches(new URL("https://youtube.com.evil.test/watch")),
     ).toBe(false);
   });
+
+  /**
+   * oEmbed 404s on anything that is not a video, so claiming these would cost
+   * them the perfectly good og: tags the fallback resolver finds instead.
+   */
+  it.each([
+    "https://www.youtube.com/@somechannel",
+    "https://www.youtube.com/",
+    "https://www.youtube.com/results?search_query=lisbon",
+    "https://www.youtube.com/feed/subscriptions",
+  ])("leaves %s to the Open Graph fallback", (url) => {
+    expect(youtubeResolver.matches(new URL(url))).toBe(false);
+  });
 });
 
 describe("parseOEmbed", () => {

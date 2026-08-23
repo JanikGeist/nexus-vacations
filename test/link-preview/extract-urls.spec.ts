@@ -26,6 +26,30 @@ describe("extractFirstUrl", () => {
     },
   );
 
+  /**
+   * A Wikipedia disambiguation page is a plausible thing to paste into a trip
+   * thread, and eating its closing bracket turns the link into a 404.
+   */
+  it.each([
+    "https://en.wikipedia.org/wiki/Lisbon_(disambiguation)",
+    "https://example.test/a_(b)_c",
+    "https://example.test/x[1]",
+  ])("keeps a bracket the URL itself opened: %s", (url) => {
+    expect(extractFirstUrl(`see ${url}`)).toBe(url);
+  });
+
+  it("still drops a bracket the URL did not open", () => {
+    expect(extractFirstUrl("(see https://example.test/a)")).toBe(
+      "https://example.test/a",
+    );
+  });
+
+  it("drops punctuation stacked after a balanced bracket", () => {
+    expect(
+      extractFirstUrl("see https://en.wikipedia.org/wiki/Lisbon_(x)."),
+    ).toBe("https://en.wikipedia.org/wiki/Lisbon_(x)");
+  });
+
   it("takes only the first of several links", () => {
     expect(
       extractFirstUrl("https://one.example/a and https://two.example/b"),

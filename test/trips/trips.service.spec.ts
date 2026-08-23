@@ -676,7 +676,12 @@ describe("TripsService", () => {
       expect(linkPreviews.resolveInBackground).not.toHaveBeenCalled();
     });
 
-    /** Posting must not depend on a third-party site being reachable. */
+    /**
+     * Posting must not depend on a third-party site being reachable. The
+     * rejected-promise half of that guarantee belongs to resolveInBackground
+     * and is covered against the real implementation in its own suite; this is
+     * the synchronous boundary in addComment.
+     */
     it("still posts the comment when the unfurler throws", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue({ read: true, write: false });

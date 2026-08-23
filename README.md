@@ -248,12 +248,46 @@ Three resolvers, tried in order (`src/link-preview/resolvers/`):
 **Only `safe-fetch.ts` may call `fetch`.** Unfurling means requesting a URL a
 member typed, from inside the Docker network where MySQL, Keycloak and every
 other service are reachable by name, so that module refuses non-http(s)
-schemes, non-web ports, URLs carrying credentials, and any host resolving to a
-loopback, private, link-local, CGNAT or unique-local address. Redirects are
-followed by hand so **every hop is re-checked** — a public host answering
-`302 Location: http://nexus-user/…` is the standard way past a check like this
-— and the body is capped while reading rather than trusting `Content-Length`.
-`test/link-preview/safe-fetch.spec.ts` is the readable statement of all of it.
+schemes, non-web ports and URLs carrying credentials, and:
+
+- **IPv4** is a denylist — loopback, RFC1918, link-local (including the cloud
+  metadata address), CGNAT, multicast and reserved — applied to *every* address
+  a name resolves to, not just the first.
+- **IPv6 is an allowlist**, `2000::/3` global unicast, and that asymmetry is
+  deliberate. Matching IPv6 by text does not work: the URL parser re-serialises
+  `[::ffff:127.0.0.1]` into `[::ffff:7f00:1]`, so a rule looking for a dotted
+  quad never fires and loopback walks straight through. The same address has
+  several more spellings (`::7f00:1`, `2002:7f00:1::`, `64:ff9b::7f00:1`), and
+  enumerating them is a losing game — so the address is decoded to bytes and
+  anything outside global unicast is refused by construction.
+- Redirects are followed by hand so **every hop is re-checked** — a public host
+  answering `302 Location: http://nexus-user/…` is the standard way past a
+  check like this — under one deadline for the whole call.
+- Bodies are capped while reading rather than trusting `Content-Length`.
+
+`test/link-preview/safe-fetch.spec.ts` is the readable statement of all of it,
+and it asserts through `new URL` rather than on bare strings, because the
+re-serialisation above is exactly what a string-level test would hide.
+
+**Parsing is bounded too.** `resolvers/html-meta.ts` reads meta tags with
+regexes whose every quantifier has a limit, and only over the document's
+`<head>`. Unbounded, they were quadratic on hostile input: one `<meta>` tag
+padded to half a megabyte pinned the event loop for minutes, which is a denial
+of service on the whole service reachable by pasting one link into a comment.
+
+**Preview images are served as an allowlisted raster type** (`png`, `jpeg`,
+`gif`, `webp`, `avif`), never as whatever the origin's header claimed. An
+`image/` prefix test would admit `image/svg+xml`, which is a scriptable
+document — and this route serves it from the app's own origin, so opening such
+an image URL directly would run a third party's script under the SSO session.
+The response carries `X-Content-Type-Options: nosniff` and an inline
+`Content-Disposition`.
+
+Known limitation, unchanged: the guard resolves a hostname and Node resolves it
+again when it connects, so a zero-TTL name answering publicly the first time and
+privately the second would get through. Closing that means dialling the vetted
+IP and passing the hostname for SNI. The port allowlist is what bounds the
+damage today.
 
 Only the *URL* of the preview image is stored, never the bytes. The image is
 proxied through `GET
@@ -266,9 +300,17 @@ Signed CDN URLs expire, which is the cost of not storing bytes — a stale one
 is re-resolved from the original link and retried once before the route 404s
 and the card drops its image.
 
-Tunable via `LINK_PREVIEW_ENABLED` (set `false` to turn the whole feature
-off), `LINK_PREVIEW_TIMEOUT_MS`, `LINK_PREVIEW_USER_AGENT`,
-`LINK_PREVIEW_MAX_HTML_BYTES` and `LINK_PREVIEW_MAX_IMAGE_BYTES`.
+Fetched images are held in a small byte-bounded, TTL'd in-process cache, in the
+spirit of the geocoder's. The route is hit by an `<img>` tag, so without it
+every member scrolling a thread re-fetches every card from its origin, and a
+card whose image has died pays for the re-resolve each time — `Cache-Control`
+only ever covers one browser re-reading its own copy.
+
+Tunable via the `LINK_PREVIEW_*` settings in `.env.example`. `LINK_PREVIEW_ENABLED=false`
+is a real kill switch: it stops new unfurls *and* the image proxy, so no
+already-stored card keeps making outbound requests. Every numeric setting must
+be a positive integer — the service refuses to start otherwise, since a value
+like `5mb` parses to `NaN` and would silently remove a cap rather than fail.
 
 ## API
 

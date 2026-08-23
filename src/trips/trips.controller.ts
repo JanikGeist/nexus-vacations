@@ -255,6 +255,7 @@ export class TripsController {
       "Content-Disposition",
       `inline; filename="${encodeURIComponent(content.filename)}"`,
     );
+    res.setHeader("X-Content-Type-Options", "nosniff");
     // Short on purpose: this route is where a revoked share stops working, so
     // a long-lived cached copy would outlive the access that produced it.
     res.setHeader("Cache-Control", "private, max-age=300");
@@ -293,6 +294,11 @@ export class TripsController {
 
     res.setHeader("Content-Type", image.contentType);
     res.setHeader("Content-Length", String(image.body.byteLength));
+    // The bytes come from a third party, on this service's own origin. nosniff
+    // stops a browser second-guessing the (allowlisted) type into something
+    // scriptable, and the disposition keeps it a picture rather than a page.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "inline");
     // Same reasoning as the attachment route: this is where a revoked share
     // stops working, so the cached copy must not outlive the access that
     // produced it. It is still long enough to keep a thread from re-fetching

@@ -8,9 +8,30 @@
  * missing from the card.
  */
 
-const META_TAG = /<meta\b[^>]*>/gi;
-const ATTR = /([a-zA-Z-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
-const TITLE_TAG = /<title[^>]*>([\s\S]*?)<\/title>/i;
+/**
+ * Every quantifier here is bounded, and that is the whole point.
+ *
+ * The unbounded originals were quadratic on hostile input: `[a-zA-Z-]+` before
+ * a `=` backtracks one character at a time from every start offset, so a
+ * single `<meta ` followed by half a megabyte of letters pinned the event loop
+ * for minutes — a denial of service on the whole service, reachable by pasting
+ * one link into a comment. The bounds cap the backtracking per position, which
+ * makes the scan linear in the document.
+ *
+ * The limits are far above anything a real page uses: attribute names are a
+ * dozen characters, and an `og:description` worth reading is a few hundred.
+ */
+const META_TAG = /<meta\b[^>]{0,4096}>/gi;
+const ATTR =
+  /([a-zA-Z-]{1,64})\s{0,16}=\s{0,16}("([^"]{0,4096})"|'([^']{0,4096})'|([^\s"'>]{1,4096}))/g;
+const TITLE_TAG = /<title[^>]{0,256}>([\s\S]{0,1024}?)<\/title>/i;
+
+/**
+ * How much of the document to scan. Open Graph tags live in `<head>`, so the
+ * body is only ever cost — and on a hostile page, cost is the attack.
+ */
+const MAX_SCAN_BYTES = 131072;
+const HEAD_END = /<\/head\s{0,16}>/i;
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -31,7 +52,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 export function parseMetaTags(html: string): Map<string, string> {
   const tags = new Map<string, string>();
 
-  for (const tag of html.matchAll(META_TAG)) {
+  for (const tag of headOf(html).matchAll(META_TAG)) {
     const attrs = parseAttributes(tag[0]);
     const key = (attrs.get("property") ?? attrs.get("name"))?.toLowerCase();
     const value = attrs.get("content");
@@ -44,10 +65,22 @@ export function parseMetaTags(html: string): Map<string, string> {
 
 /** The document's `<title>`, decoded and collapsed, or undefined. */
 export function parseTitle(html: string): string | undefined {
-  const match = TITLE_TAG.exec(html);
+  const match = TITLE_TAG.exec(headOf(html));
   if (!match?.[1]) return undefined;
   const text = collapse(decodeEntities(match[1]));
   return text || undefined;
+}
+
+/**
+ * The part of the document worth scanning: everything up to `</head>`, and in
+ * any case no more than `MAX_SCAN_BYTES`. A page that never closes its head —
+ * or never opens one — is truncated rather than trusted.
+ */
+function headOf(html: string): string {
+  const capped =
+    html.length > MAX_SCAN_BYTES ? html.slice(0, MAX_SCAN_BYTES) : html;
+  const end = HEAD_END.exec(capped);
+  return end ? capped.slice(0, end.index) : capped;
 }
 
 function parseAttributes(tag: string): Map<string, string> {

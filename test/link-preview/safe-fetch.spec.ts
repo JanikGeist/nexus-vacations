@@ -14,6 +14,7 @@ jest.mock("dns/promises", () => ({
 const OPTIONS = {
   maxBytes: 1024,
   timeoutMs: 1000,
+  deadlineMs: 3000,
   userAgent: "test-agent",
 };
 
@@ -52,17 +53,29 @@ describe("assertPublicAddress", () => {
     "::",
     "fe80::1",
     "fd00::1",
+    "ff02::1", // multicast
     "::ffff:127.0.0.1", // IPv4 in an IPv6 coat
+    "::ffff:7f00:1", // the same address as the URL parser rewrites it
+    "::ffff:a9fe:a9fe", // ::ffff:169.254.169.254, cloud metadata
+    "::7f00:1", // IPv4-compatible
+    "2002:7f00:1::", // 6to4 carrying loopback
+    "64:ff9b::7f00:1", // NAT64 carrying loopback
+    "2001:db8::1", // documentation range
+    "fe80::1%eth0", // zone id names an interface, never a public host
   ])("rejects %s", (address) => {
     expect(() => assertPublicAddress(address)).toThrow(BlockedUrlError);
   });
 
-  it.each(["8.8.8.8", "1.1.1.1", "172.32.0.1", "2606:4700::1111"])(
-    "allows %s",
-    (address) => {
-      expect(() => assertPublicAddress(address)).not.toThrow();
-    },
-  );
+  it.each([
+    "8.8.8.8",
+    "1.1.1.1",
+    "172.32.0.1",
+    "2606:4700::1111",
+    "2a00:1450:4001:82f::200e",
+    "2002:0808:0808::", // 6to4 carrying a public address
+  ])("allows %s", (address) => {
+    expect(() => assertPublicAddress(address)).not.toThrow();
+  });
 });
 
 describe("assertFetchable", () => {
@@ -111,6 +124,24 @@ describe("assertFetchable", () => {
 
   it("rejects a bracketed IPv6 loopback literal", async () => {
     await expect(assertFetchable(new URL("http://[::1]/"))).rejects.toThrow(
+      BlockedUrlError,
+    );
+  });
+
+  /**
+   * These go through `new URL` on purpose. The parser re-serialises
+   * `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`, so a check written against the
+   * dotted-quad spelling never fires in production no matter what a direct
+   * unit test of it says.
+   */
+  it.each([
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:169.254.169.254]/",
+    "http://[::ffff:172.20.0.5]/",
+    "http://[::7f00:1]/",
+    "http://[2002:7f00:1::]/",
+  ])("rejects %s as the URL parser rewrites it", async (url) => {
+    await expect(assertFetchable(new URL(url))).rejects.toThrow(
       BlockedUrlError,
     );
   });
@@ -176,6 +207,26 @@ describe("safeFetch", () => {
     await expect(safeFetch("https://example.com/", OPTIONS)).rejects.toThrow(
       UpstreamError,
     );
+    // Asserted, or the test would also pass with the limit set to zero — and
+    // a limit of zero would break every site that redirects to https.
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  /** One hop of redirect is ordinary; http -> https does it. */
+  it("follows a redirect to a public host", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        response("", {
+          status: 301,
+          headers: { location: "https://example.com/moved" },
+        }),
+      )
+      .mockResolvedValueOnce(response("<html>ok</html>"));
+
+    const res = await safeFetch("http://example.com/", OPTIONS);
+
+    expect(res.url).toBe("https://example.com/moved");
+    expect(res.body.toString("utf8")).toBe("<html>ok</html>");
   });
 
   /**
@@ -192,6 +243,22 @@ describe("safeFetch", () => {
     await expect(safeFetch("https://example.com/", OPTIONS)).rejects.toThrow(
       /exceeds 1024 bytes/,
     );
+  });
+
+  /**
+   * A modern page's app shell routinely runs to megabytes, and only its
+   * `<head>` is ever read — failing on size would lose previews for pages
+   * that unfurl perfectly well from their first few kilobytes.
+   */
+  it("truncates instead of failing when asked to", async () => {
+    fetchMock.mockResolvedValue(response("x".repeat(4096)));
+
+    const res = await safeFetch("https://example.com/", {
+      ...OPTIONS,
+      onOversize: "truncate",
+    });
+
+    expect(res.body.byteLength).toBe(OPTIONS.maxBytes);
   });
 
   it("reports a non-2xx as an upstream error", async () => {

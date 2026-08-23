@@ -875,13 +875,13 @@ export class TripsService {
       });
   }
 
-  /** Fire-and-forget push to a single user — used for narrower, one-recipient events. */
   /**
    * Kicks off an unfurl without letting it touch the response.
    *
-   * The try/catch is the point: `addComment` has already stored the comment by
-   * the time this runs, so anything thrown here would fail a request whose
-   * work is done — and it would fail it because of a third-party website.
+   * `addComment` has already stored the comment by the time this runs, so
+   * anything escaping here would fail a request whose work is done — and fail
+   * it because of a third-party website. `resolveInBackground` is written not
+   * to throw; this is the boundary that keeps that true if it ever changes.
    */
   private unfurlInBackground(linkId: string, url: string): void {
     try {
@@ -891,6 +891,7 @@ export class TripsService {
     }
   }
 
+  /** Fire-and-forget push to a single user — used for narrower, one-recipient events. */
   private notifyUser(
     userId: string,
     notification: Omit<OutgoingNotification, "recipientUserId">,

@@ -32,10 +32,24 @@ export class UpstreamError extends Error {
 export interface SafeFetchOptions {
   /** Hard ceiling on the body, enforced while reading — not from a header. */
   maxBytes: number;
+  /** Budget for one hop. */
   timeoutMs: number;
+  /**
+   * Budget for the whole call, redirects included. Without it `timeoutMs` is
+   * per-hop and multiplies by the redirect limit.
+   */
+  deadlineMs: number;
   userAgent: string;
   /** Value for the Accept header. */
   accept?: string;
+  /**
+   * What to do with a body that runs past `maxBytes`. HTML wants "truncate":
+   * only the `<head>` is ever read, and a modern page's app shell routinely
+   * runs to megabytes, so failing on size would lose previews for pages that
+   * unfurl perfectly well from their first few kilobytes. Images want the
+   * default "error" — half an image is not an image.
+   */
+  onOversize?: "error" | "truncate";
 }
 
 export interface SafeResponse {
@@ -137,24 +151,95 @@ function assertPublicIPv4(address: string): void {
   if (blocked) throw new BlockedUrlError(`${address} is not a public address`);
 }
 
+/**
+ * IPv6 is an allowlist, not a denylist — the opposite of the IPv4 rule above,
+ * and deliberately so.
+ *
+ * Matching on the address's *text* does not work: the URL parser re-serialises
+ * `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`, so a rule looking for a dotted
+ * quad never fires and loopback sails through. The same trick has several
+ * spellings — IPv4-compatible `::7f00:1`, 6to4 `2002:7f00:1::`, NAT64
+ * `64:ff9b::7f00:1` — and enumerating them is a losing game.
+ *
+ * Everything routable on the public internet is global unicast, `2000::/3`.
+ * Requiring that, and decoding the two embedded-IPv4 ranges that live inside
+ * it, refuses all of the above by construction rather than by pattern.
+ */
 function assertPublicIPv6(address: string): void {
-  const lower = address.toLowerCase();
-
-  // ::ffff:10.0.0.1 and friends are IPv4 wearing a hat.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (mapped?.[1]) {
-    assertPublicIPv4(mapped[1]);
-    return;
+  const bytes = ipv6Bytes(address);
+  if (!bytes) {
+    throw new BlockedUrlError(`${address} is not a usable IPv6 address`);
   }
 
-  const blocked =
-    lower === "::" || // unspecified
-    lower === "::1" || // loopback
-    /^fe[89ab]/.test(lower) || // fe80::/10 link-local
-    /^f[cd]/.test(lower) || // fc00::/7 unique-local
-    /^ff/.test(lower); // multicast
+  const [b0 = 0, b1 = 0, b2 = 0, b3 = 0] = bytes;
 
-  if (blocked) throw new BlockedUrlError(`${address} is not a public address`);
+  if ((b0 & 0xe0) !== 0x20) {
+    // Catches loopback, unspecified, link-local, unique-local, multicast, and
+    // every IPv4-in-IPv6 encoding whose prefix is not global unicast.
+    throw new BlockedUrlError(`${address} is not a global unicast address`);
+  }
+
+  // 2001:db8::/32 — reserved for documentation, never routed.
+  if (b0 === 0x20 && b1 === 0x01 && b2 === 0x0d && b3 === 0xb8) {
+    throw new BlockedUrlError(`${address} is a documentation address`);
+  }
+
+  // 2002::/16 — 6to4 carries an IPv4 address in the next four bytes, and it
+  // is that address the packet actually reaches.
+  if (b0 === 0x20 && b1 === 0x02) {
+    assertPublicIPv4(bytes.slice(2, 6).join("."));
+  }
+}
+
+/**
+ * Expands an IPv6 address to its sixteen bytes, or null if it will not parse.
+ *
+ * Node has no built-in for this, and the decision above has to be numeric:
+ * every string-level shortcut is what the compressed and mapped forms exist to
+ * defeat.
+ */
+function ipv6Bytes(address: string): number[] | null {
+  // A zone id ("fe80::1%eth0") names an interface, never a public host.
+  if (address.includes("%")) return null;
+
+  const halves = address.split("::");
+  if (halves.length > 2) return null;
+
+  const parse = (part: string): number[] | null => {
+    if (part === "") return [];
+    const bytes: number[] = [];
+
+    for (const group of part.split(":")) {
+      // A trailing dotted quad ("::ffff:127.0.0.1") occupies the last four
+      // bytes; it is the only place a "." may appear.
+      if (group.includes(".")) {
+        const octets = group.split(".");
+        if (octets.length !== 4) return null;
+        for (const octet of octets) {
+          const value = Number(octet);
+          if (!Number.isInteger(value) || value < 0 || value > 255) return null;
+          bytes.push(value);
+        }
+        continue;
+      }
+
+      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return null;
+      const value = Number.parseInt(group, 16);
+      bytes.push(value >> 8, value & 0xff);
+    }
+
+    return bytes;
+  };
+
+  const head = parse(halves[0] ?? "");
+  const tail = halves.length === 2 ? parse(halves[1] ?? "") : [];
+  if (!head || !tail) return null;
+
+  if (halves.length === 1) return head.length === 16 ? head : null;
+
+  const gap = 16 - head.length - tail.length;
+  if (gap < 0) return null;
+  return [...head, ...new Array<number>(gap).fill(0), ...tail];
 }
 
 /**
@@ -176,6 +261,11 @@ export async function safeFetch(
     throw new BlockedUrlError("not a URL");
   }
 
+  // One deadline for the whole call, combined with a per-hop timeout. A fresh
+  // per-hop signal on its own would let a chain of slow-but-not-timing-out
+  // redirects hold the caller for timeoutMs * MAX_REDIRECTS.
+  const deadline = AbortSignal.timeout(options.deadlineMs);
+
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertFetchable(current);
 
@@ -188,7 +278,10 @@ export async function safeFetch(
           accept: options.accept ?? "*/*",
           "accept-language": "en;q=0.9",
         },
-        signal: AbortSignal.timeout(options.timeoutMs),
+        signal: AbortSignal.any([
+          deadline,
+          AbortSignal.timeout(options.timeoutMs),
+        ]),
       });
     } catch (err) {
       throw new UpstreamError(
@@ -222,7 +315,11 @@ export async function safeFetch(
       url: current.toString(),
       contentType:
         res.headers.get("content-type") ?? "application/octet-stream",
-      body: await readCapped(res.body, options.maxBytes),
+      body: await readCapped(
+        res.body,
+        options.maxBytes,
+        options.onOversize ?? "error",
+      ),
     };
   }
 
@@ -238,6 +335,7 @@ export async function safeFetch(
 async function readCapped(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
+  onOversize: "error" | "truncate",
 ): Promise<Buffer> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -248,10 +346,18 @@ async function readCapped(
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
+
       total += value.byteLength;
       if (total > maxBytes) {
-        throw new UpstreamError(`response exceeds ${maxBytes} bytes`, null);
+        if (onOversize === "error") {
+          throw new UpstreamError(`response exceeds ${maxBytes} bytes`, null);
+        }
+        // Keep the part that fits and stop pulling. The cap still holds — the
+        // point of it is bounding memory, not rejecting large pages.
+        chunks.push(value.subarray(0, value.byteLength - (total - maxBytes)));
+        break;
       }
+
       chunks.push(value);
     }
   } finally {

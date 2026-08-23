@@ -1,5 +1,10 @@
 import { safeFetch } from "../safe-fetch";
-import { MAX_HTML_BYTES, TIMEOUT_MS, USER_AGENT } from "../link-preview.config";
+import {
+  DEADLINE_MS,
+  MAX_HTML_BYTES,
+  TIMEOUT_MS,
+  USER_AGENT,
+} from "../link-preview.config";
 import { collapse, decodeEntities } from "./html-meta";
 import type { PreviewData, Resolver } from "./resolver";
 
@@ -74,8 +79,10 @@ export const instagramResolver: Resolver = {
       {
         maxBytes: MAX_HTML_BYTES,
         timeoutMs: TIMEOUT_MS,
+        deadlineMs: DEADLINE_MS,
         userAgent: USER_AGENT,
         accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        onOversize: "truncate",
       },
     );
 

@@ -1,5 +1,10 @@
 import { safeFetch } from "../safe-fetch";
-import { MAX_HTML_BYTES, TIMEOUT_MS, USER_AGENT } from "../link-preview.config";
+import {
+  DEADLINE_MS,
+  MAX_HTML_BYTES,
+  TIMEOUT_MS,
+  USER_AGENT,
+} from "../link-preview.config";
 import { collapse, parseMetaTags, parseTitle } from "./html-meta";
 import type { PreviewData, Resolver } from "./resolver";
 
@@ -24,13 +29,15 @@ export const ogResolver: Resolver = {
     const res = await safeFetch(url.toString(), {
       maxBytes: MAX_HTML_BYTES,
       timeoutMs: TIMEOUT_MS,
+      deadlineMs: DEADLINE_MS,
       userAgent: USER_AGENT,
       accept: ACCEPT,
+      onOversize: "truncate",
     });
 
     if (!res.contentType.toLowerCase().includes("html")) return null;
 
-    return parseOpenGraph(res.body.toString("utf8"), res.url);
+    return parseOpenGraph(decodeBody(res.body, res.contentType), res.url);
   },
 };
 
@@ -71,6 +78,39 @@ export function parseOpenGraph(
   if (!preview.title && !preview.imageUrl) return null;
 
   return preview;
+}
+
+/**
+ * Decodes the page with the encoding it says it uses.
+ *
+ * Assuming UTF-8 turns "Café Santé" into "Caf\uFFFD Sant\uFFFD" on the older
+ * Latin-1 sites that European hotels and restaurants still run — exactly the
+ * kind of link a trip thread collects. Only the encodings Node decodes natively
+ * are honoured; anything more exotic falls back to UTF-8, which is no worse
+ * than not looking.
+ */
+function decodeBody(body: Buffer, contentType: string): string {
+  const charset = (
+    /charset\s*=\s*"?([\w-]+)/i.exec(contentType)?.[1] ??
+    // A page whose header omits the charset usually declares it in the markup;
+    // the declaration is ASCII either way, so reading it as UTF-8 is safe.
+    /<meta[^>]+charset\s*=\s*"?([\w-]+)/i.exec(
+      body.subarray(0, 2048).toString("utf8"),
+    )?.[1] ??
+    "utf-8"
+  ).toLowerCase();
+
+  // windows-1252 is a superset of latin1 that differs only in the C1 range;
+  // treating them alike recovers the accented characters, which is the point.
+  if (
+    charset === "iso-8859-1" ||
+    charset === "latin1" ||
+    charset === "windows-1252"
+  ) {
+    return body.toString("latin1");
+  }
+
+  return body.toString("utf8");
 }
 
 function optional(text: string | undefined): string | undefined {
