@@ -176,6 +176,46 @@ owner can delete a comment. Unlike votes, comment authorship is always
 visible regardless of `anonymousVoting`, and commenting remains open even
 after the trip is locked since it's discussion, not decision-making.
 
+### Photo attachments
+
+A comment carries up to **four images** — the point of arguing for a
+destination is usually to show it. `body` and `photoFileIds` are each
+optional, but a comment with neither is rejected: a photo needs no caption,
+and an empty comment is nothing.
+
+The bytes live in [nexus-files](https://github.com/JanikGeist/nexus-files),
+and the two halves of the flow are deliberately asymmetric:
+
+- **Uploading** does not touch this service. The browser posts the image
+  straight to `POST /api/files/uploads` in the member's own session (as the
+  plant photo uploader does) and sends the resulting id along with the
+  comment. This service then asks nexus-files who owns that id and refuses
+  anything not owned by the member attaching it — the ids come from the
+  client, so that check is the only thing between a guessed id and this
+  service serving someone's private file to a whole trip. Non-images are
+  refused for the same reason the thread only ever renders `<img>`.
+- **Reading** has to go through this service. nexus-files scopes a file to
+  its owner, so every member *except* the one who posted the image is
+  refused there — a nexus-plants-style `photoUrl` would 403 for exactly the
+  people the photo was posted for. `GET
+  /:id/proposals/:proposalId/comments/:commentId/attachments/:attachmentId/content`
+  re-authorises against trip membership and proxies
+  `GET /internal/files/:id/stream`. It is what `attachments[].url` points at;
+  the nexus-files id is never sent to the browser, since nobody but the
+  uploader could use it anyway. Responses are cached `private, max-age=300` —
+  short, because this route is where a revoked share stops working.
+
+The image belongs to whoever posted it and stays in their own drive, so they
+can delete it later. The thread survives that: the proxy 404s that one
+attachment and the frontend renders a placeholder, the same way a plant photo
+degrades to `null` rather than breaking the page.
+
+Uploads are downscaled in the browser before they are sent (~1600 px, JPEG,
+EXIF rotation applied), which is also what keeps a long thread loadable.
+
+`DELETE`ing a comment drops its attachment rows; the underlying files stay in
+the uploader's drive, where they can delete them like any other file.
+
 ## API
 
 See `/docs` (Swagger) once running, or `src/trips/trips.controller.ts`.
@@ -201,3 +241,8 @@ delegation-JWT pair in this stack), and nexus-sharing's `ALLOWED_CALLERS`
 must include `nexus-vacations` — otherwise `GET /:id/access` and every
 notification fan-out will fail (logged, not thrown — see the notifications
 table above).
+
+nexus-files' `ALLOWED_CALLERS` must include `nexus-vacations` too. Comment
+photos are the one feature that does *not* degrade quietly when that is
+missing: attaching an image fails outright rather than posting a comment whose
+photo can never be shown.

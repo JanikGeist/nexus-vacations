@@ -10,9 +10,10 @@ import {
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { ForwardedIdentityGuard } from "../authz/forwarded-identity.guard";
 import { CurrentIdentity } from "../authz/identity.decorator";
 import type { Identity } from "../authz/identity";
@@ -39,6 +40,7 @@ const UUID =
 const TRIP_ID = `:tripId(${UUID})`;
 const PROPOSAL_ID = `:proposalId(${UUID})`;
 const COMMENT_ID = `:commentId(${UUID})`;
+const ATTACHMENT_ID = `:attachmentId(${UUID})`;
 const SHARE_ID = `:shareId(${UUID})`;
 
 @Controller("")
@@ -213,6 +215,50 @@ export class TripsController {
       proposalId,
       commentId,
     );
+  }
+
+  /**
+   * Serves a comment attachment to any member of the trip.
+   *
+   * The bytes live in nexus-files, which only ever hands a file to its owner —
+   * so this route re-authorises against trip membership and proxies. It is
+   * hit by an <img> tag rather than fetch(), which is why it streams the image
+   * instead of returning a URL.
+   */
+  @Get(
+    `${TRIP_ID}/proposals/${PROPOSAL_ID}/comments/${COMMENT_ID}/attachments/${ATTACHMENT_ID}/content`,
+  )
+  async attachmentContent(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Param("proposalId") proposalId: string,
+    @Param("commentId") commentId: string,
+    @Param("attachmentId") attachmentId: string,
+    @Res() res: Response,
+  ) {
+    const content = await this.trips.streamAttachment(
+      identity,
+      req,
+      tripId,
+      proposalId,
+      commentId,
+      attachmentId,
+    );
+
+    res.setHeader("Content-Type", content.contentType);
+    if (content.contentLength !== null) {
+      res.setHeader("Content-Length", String(content.contentLength));
+    }
+    res.setHeader(
+      "Content-Disposition",
+      `inline; filename="${encodeURIComponent(content.filename)}"`,
+    );
+    // Short on purpose: this route is where a revoked share stops working, so
+    // a long-lived cached copy would outlive the access that produced it.
+    res.setHeader("Cache-Control", "private, max-age=300");
+
+    content.body.pipe(res);
   }
 
   @Get(`${TRIP_ID}/access`)
