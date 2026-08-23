@@ -73,6 +73,12 @@ describe("live channel over HTTP", () => {
    *
    * The wait is the point: publishing before the subscription lands is a race
    * the test would lose silently, with the frame going nowhere.
+   *
+   * The stream is deliberately left open and torn down in afterAll instead of
+   * on return. Closing it here ends the connection server-side, which drops the
+   * presence entry the connection id names — so a test that read the id and
+   * then used it was racing its own cleanup, and lost as soon as the close
+   * happened to win.
    */
   async function openStream(
     until: (text: string) => boolean,
@@ -100,7 +106,6 @@ describe("live channel over HTTP", () => {
     afterReady?.();
     await readMore(until);
 
-    controller.abort();
     return { text, contentType: res.headers.get("content-type") };
   }
 
@@ -159,6 +164,8 @@ describe("live channel over HTTP", () => {
 
   describe("presence", () => {
     it("accepts a heartbeat for a live connection", async () => {
+      // Still open: a heartbeat is only meaningful for a connection the server
+      // is still holding, which is exactly what this asserts.
       const stream = await openStream((t) => t.includes("event: presence"));
 
       const res = await fetch(`${baseUrl}/${TRIP}/presence`, {
