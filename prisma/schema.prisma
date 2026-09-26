@@ -9,37 +9,43 @@ datasource db {
 }
 
 model Trip {
-  id                  String    @id @default(uuid())
-  name                String    @db.VarChar(150)
-  createdBy           String    @map("created_by")
-  maxProposalsPerUser Int?      @map("max_proposals_per_user")
-  anonymousVoting     Boolean   @default(false) @map("anonymous_voting")
+  id                  String   @id @default(uuid())
+  name                String   @db.VarChar(150)
+  createdBy           String   @map("created_by")
+  maxProposalsPerUser Int?     @map("max_proposals_per_user")
+  anonymousVoting     Boolean  @default(false) @map("anonymous_voting")
   // ISO 3166-1 alpha-2, owner-set. Null means no departure country is set —
   // distances and the flight-search link are omitted, not defaulted.
-  originCountry       String?   @map("origin_country") @db.VarChar(2)
-  status              String    @default("PLANNING") // PLANNING | LOCKED
-  lockedProposalId    String?   @map("locked_proposal_id")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @updatedAt @map("updated_at")
+  originCountry       String?  @map("origin_country") @db.VarChar(2)
+  status              String   @default("PLANNING") // PLANNING | RUNOFF | LOCKED
+  lockedProposalId    String?  @map("locked_proposal_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
 
-  proposals Proposal[]
+  proposals   Proposal[]
+  runoffVotes RunoffVote[]
 
   @@index([createdBy])
   @@map("trips")
 }
 
 model Proposal {
-  id        String   @id @default(uuid())
-  tripId    String   @map("trip_id")
-  createdBy String   @map("created_by")
-  label     String?  @db.VarChar(150)
-  lat       Float
-  lng       Float
-  createdAt DateTime @default(now()) @map("created_at")
+  id         String   @id @default(uuid())
+  tripId     String   @map("trip_id")
+  createdBy  String   @map("created_by")
+  label      String?  @db.VarChar(150)
+  lat        Float
+  lng        Float
+  /// Picked by the owner for the trip's runoff. Kept after the lock so the
+  /// result can still be shown, and cleared on unlock or when the runoff is
+  /// cancelled.
+  isFinalist Boolean  @default(false) @map("is_finalist")
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  trip     Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  votes    Vote[]
-  comments Comment[]
+  trip        Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  votes       Vote[]
+  comments    Comment[]
+  runoffVotes RunoffVote[]
 
   @@index([tripId])
   @@index([tripId, createdBy])
@@ -59,6 +65,26 @@ model Vote {
 
   @@unique([proposalId, userId])
   @@map("votes")
+}
+
+/// A member's single pick among a runoff's finalists. Unique per trip rather
+/// than per proposal: that is what makes it one vote each, and changing your
+/// mind is an upsert that moves the row to another finalist.
+model RunoffVote {
+  id         String   @id @default(uuid())
+  tripId     String   @map("trip_id")
+  proposalId String   @map("proposal_id")
+  userId     String   @map("user_id")
+  username   String   @db.VarChar(150)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  trip     Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@unique([tripId, userId])
+  @@index([proposalId])
+  @@map("runoff_votes")
 }
 
 model Comment {

@@ -26,6 +26,8 @@ import { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import { CreateProposalDto } from "./dto/create-proposal.dto";
 import { CastVoteDto } from "./dto/cast-vote.dto";
 import { LockTripDto } from "./dto/lock-trip.dto";
+import { StartRunoffDto } from "./dto/start-runoff.dto";
+import { CastRunoffVoteDto } from "./dto/cast-runoff-vote.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
 import { SearchPlacesDto } from "./dto/search-places.dto";
 import {
@@ -127,6 +129,44 @@ export class TripsController {
     @Param("tripId") tripId: string,
   ) {
     return this.trips.unlock(identity.userId, tripId);
+  }
+
+  @Post(`${TRIP_ID}/runoff`)
+  startRunoff(
+    @CurrentIdentity() identity: Identity,
+    @Param("tripId") tripId: string,
+    @Body() dto: StartRunoffDto,
+  ) {
+    return this.trips.startRunoff(identity.userId, tripId, dto);
+  }
+
+  @Delete(`${TRIP_ID}/runoff`)
+  @HttpCode(204)
+  cancelRunoff(
+    @CurrentIdentity() identity: Identity,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.cancelRunoff(identity.userId, tripId);
+  }
+
+  @Put(`${TRIP_ID}/runoff/vote`)
+  castRunoffVote(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+    @Body() dto: CastRunoffVoteDto,
+  ) {
+    return this.trips.castRunoffVote(identity, req, tripId, dto);
+  }
+
+  @Delete(`${TRIP_ID}/runoff/vote`)
+  @HttpCode(204)
+  removeRunoffVote(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.removeRunoffVote(identity, req, tripId);
   }
 
   @Post(`${TRIP_ID}/proposals`)
