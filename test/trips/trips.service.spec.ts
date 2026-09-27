@@ -60,6 +60,7 @@ function makeProposal(overrides: Record<string, unknown> = {}) {
     label: "Lisbon",
     lat: 38.7,
     lng: -9.1,
+    isFinalist: false,
     createdAt: new Date(),
     votes: [],
     _count: { comments: 0 },
@@ -949,10 +950,11 @@ describe("TripsService", () => {
     it("notifies all members when a trip is unlocked", async () => {
       const trip = makeTrip({ status: "LOCKED" });
       prisma.trip.findUnique.mockResolvedValue(trip as never);
-      prisma.trip.update.mockResolvedValue({
-        ...trip,
-        status: "PLANNING",
-      } as never);
+      prisma.$transaction.mockResolvedValue([
+        {},
+        {},
+        { ...trip, status: "PLANNING" },
+      ] as never);
       sharing.listMembersAsService.mockResolvedValue([
         {
           shareId: "share-1",
@@ -1270,6 +1272,404 @@ describe("TripsService", () => {
       expect(sharing.revokeShare).not.toHaveBeenCalled();
     });
   });
+  describe("runoff", () => {
+    const finalists = ["proposal-1", "proposal-2"];
+
+    function runoffVote(overrides: Record<string, unknown> = {}) {
+      return {
+        id: "rv-1",
+        tripId: "trip-1",
+        proposalId: "proposal-1",
+        userId: "member-1",
+        username: "member",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...overrides,
+      };
+    }
+
+    /** A trip page mid-runoff: two finalists, one other proposal. */
+    function mockRunoffTrip(
+      tripOverrides: Record<string, unknown>,
+      votes: ReturnType<typeof runoffVote>[],
+    ) {
+      prisma.trip.findUnique.mockResolvedValue(
+        makeTrip({ status: "RUNOFF", ...tripOverrides }) as never,
+      );
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+      prisma.proposal.findMany.mockResolvedValue([
+        makeProposal({ id: "proposal-1", isFinalist: true }),
+        makeProposal({ id: "proposal-2", isFinalist: true }),
+        makeProposal({ id: "proposal-3" }),
+      ] as never);
+      prisma.runoffVote.findMany.mockResolvedValue(votes as never);
+    }
+
+    describe("startRunoff", () => {
+      it("marks the finalists, freezes the trip and tells everyone", async () => {
+        const published: TripEvent[] = [];
+        live.subscribe("trip-1", (e) => published.push(e));
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+        prisma.proposal.count.mockResolvedValue(2);
+        prisma.$transaction.mockResolvedValue([
+          {},
+          {},
+          {},
+          makeTrip({ status: "RUNOFF" }),
+        ] as never);
+        sharing.listMembersAsService.mockResolvedValue([
+          {
+            shareId: "share-1",
+            userId: "member-1",
+            username: "member",
+            write: true,
+            owner: false,
+          },
+        ]);
+
+        const result = await service.startRunoff("owner-1", "trip-1", {
+          proposalIds: finalists,
+        });
+        await flush();
+
+        expect(result.status).toBe("RUNOFF");
+        expect(prisma.proposal.updateMany).toHaveBeenCalledWith({
+          where: { tripId: "trip-1", id: { in: finalists } },
+          data: { isFinalist: true },
+        });
+        expect(prisma.trip.update).toHaveBeenCalledWith({
+          where: { id: "trip-1" },
+          data: { status: "RUNOFF" },
+        });
+        expect(published).toEqual([
+          { type: "runoff.started", actorUserId: "owner-1" },
+        ]);
+        expect(notifications.send.mock.calls.map((c) => c[0])).toEqual([
+          expect.objectContaining({
+            recipientUserId: "member-1",
+            contextKey: "vacations-runoff-started",
+          }),
+        ]);
+      });
+
+      it("is the owner's call", async () => {
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+        await expect(
+          service.startRunoff("member-1", "trip-1", { proposalIds: finalists }),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it.each(["RUNOFF", "LOCKED"])(
+        "needs a planning trip, not %s",
+        async (status) => {
+          prisma.trip.findUnique.mockResolvedValue(
+            makeTrip({ status }) as never,
+          );
+
+          await expect(
+            service.startRunoff("owner-1", "trip-1", {
+              proposalIds: finalists,
+            }),
+          ).rejects.toThrow(ConflictException);
+        },
+      );
+
+      it("rejects a finalist from another trip", async () => {
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+        prisma.proposal.count.mockResolvedValue(1);
+
+        await expect(
+          service.startRunoff("owner-1", "trip-1", {
+            proposalIds: ["proposal-1", "elsewhere"],
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("the freeze", () => {
+      beforeEach(() => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      });
+
+      it("rejects new proposals", async () => {
+        await expect(
+          service.createProposal(owner, req, "trip-1", { lat: 1, lng: 2 }),
+        ).rejects.toThrow(ConflictException);
+      });
+
+      it("rejects up/down votes", async () => {
+        await expect(
+          service.castVote(owner, req, "trip-1", "proposal-1", { value: "up" }),
+        ).rejects.toThrow(ConflictException);
+      });
+
+      it("rejects deleting a proposal, which could pull a finalist", async () => {
+        await expect(
+          service.deleteProposal(owner, req, "trip-1", "proposal-1"),
+        ).rejects.toThrow(ConflictException);
+      });
+    });
+
+    describe("castRunoffVote", () => {
+      it("records one vote per member, keyed on the trip", async () => {
+        const published: TripEvent[] = [];
+        live.subscribe("trip-1", (e) => published.push(e));
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+        prisma.proposal.findUnique.mockResolvedValue(
+          makeProposal({ id: "proposal-2", isFinalist: true }) as never,
+        );
+
+        await service.castRunoffVote(member, req, "trip-1", {
+          proposalId: "proposal-2",
+        });
+
+        expect(prisma.runoffVote.upsert).toHaveBeenCalledWith({
+          where: { tripId_userId: { tripId: "trip-1", userId: "member-1" } },
+          create: {
+            tripId: "trip-1",
+            proposalId: "proposal-2",
+            userId: "member-1",
+            username: "member",
+          },
+          update: { proposalId: "proposal-2", username: "member" },
+        });
+        // The pick must not ride along to every other viewer.
+        expect(published).toEqual([
+          { type: "runoff.vote.changed", actorUserId: "member-1" },
+        ]);
+      });
+
+      it("rejects a proposal that is not a finalist", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+        prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+
+        await expect(
+          service.castRunoffVote(member, req, "trip-1", {
+            proposalId: "proposal-1",
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(prisma.runoffVote.upsert).not.toHaveBeenCalled();
+      });
+
+      it("rejects a vote when no runoff is running", async () => {
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+        await expect(
+          service.castRunoffVote(owner, req, "trip-1", {
+            proposalId: "proposal-1",
+          }),
+        ).rejects.toThrow(ConflictException);
+      });
+
+      it("rejects a read-only member", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+
+        await expect(
+          service.castRunoffVote(member, req, "trip-1", {
+            proposalId: "proposal-1",
+          }),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it("lets a member take their vote back", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+
+        await service.removeRunoffVote(member, req, "trip-1");
+
+        expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
+          where: { tripId: "trip-1", userId: "member-1" },
+        });
+      });
+    });
+
+    describe("lock and unlock", () => {
+      it("only locks a finalist while a runoff is running", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        prisma.proposal.findUnique.mockResolvedValue(
+          makeProposal({ id: "proposal-3" }) as never,
+        );
+
+        await expect(
+          service.lock("owner-1", "trip-1", { proposalId: "proposal-3" }),
+        ).rejects.toThrow(BadRequestException);
+        expect(prisma.trip.update).not.toHaveBeenCalled();
+      });
+
+      it("locks a finalist and keeps the runoff for the record", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        prisma.proposal.findUnique.mockResolvedValue(
+          makeProposal({ isFinalist: true }) as never,
+        );
+        prisma.trip.update.mockResolvedValue(
+          makeTrip({
+            status: "LOCKED",
+            lockedProposalId: "proposal-1",
+          }) as never,
+        );
+
+        await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+
+        expect(prisma.trip.update).toHaveBeenCalledWith({
+          where: { id: "trip-1" },
+          data: { status: "LOCKED", lockedProposalId: "proposal-1" },
+        });
+        expect(prisma.runoffVote.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it("clears the runoff when the trip is reopened", async () => {
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "LOCKED" }) as never,
+        );
+        prisma.$transaction.mockResolvedValue([{}, {}, makeTrip()] as never);
+
+        await service.unlock("owner-1", "trip-1");
+
+        expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
+          where: { tripId: "trip-1" },
+        });
+        expect(prisma.proposal.updateMany).toHaveBeenCalledWith({
+          where: { tripId: "trip-1", isFinalist: true },
+          data: { isFinalist: false },
+        });
+      });
+    });
+
+    describe("cancelRunoff", () => {
+      it("goes back to planning and forgets the votes", async () => {
+        const published: TripEvent[] = [];
+        live.subscribe("trip-1", (e) => published.push(e));
+        prisma.trip.findUnique.mockResolvedValue(
+          makeTrip({ status: "RUNOFF" }) as never,
+        );
+        prisma.$transaction.mockResolvedValue([] as never);
+
+        await service.cancelRunoff("owner-1", "trip-1");
+
+        expect(prisma.trip.update).toHaveBeenCalledWith({
+          where: { id: "trip-1" },
+          data: { status: "PLANNING" },
+        });
+        expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
+          where: { tripId: "trip-1" },
+        });
+        expect(published).toEqual([
+          { type: "runoff.cancelled", actorUserId: "owner-1" },
+        ]);
+      });
+
+      it("needs a runoff to cancel", async () => {
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+        await expect(service.cancelRunoff("owner-1", "trip-1")).rejects.toThrow(
+          ConflictException,
+        );
+      });
+    });
+
+    describe("get", () => {
+      const votes = [
+        runoffVote(),
+        runoffVote({
+          id: "rv-2",
+          userId: "owner-1",
+          username: "owner",
+          proposalId: "proposal-2",
+        }),
+        runoffVote({
+          id: "rv-3",
+          userId: "member-2",
+          username: "other",
+          proposalId: "proposal-2",
+        }),
+      ];
+
+      it("hides the tally from members while the vote is open", async () => {
+        mockRunoffTrip({}, votes);
+
+        const { runoff } = await service.get(member, req, "trip-1");
+
+        expect(runoff).toEqual({
+          finalistIds: finalists,
+          votesCast: 3,
+          myVote: "proposal-1",
+          tallies: null,
+          voters: [
+            { userId: "member-1", username: "member" },
+            { userId: "owner-1", username: "owner" },
+            { userId: "member-2", username: "other" },
+          ],
+        });
+      });
+
+      it("shows the owner the tally so they know when to lock", async () => {
+        mockRunoffTrip({}, votes);
+
+        const { runoff } = await service.get(owner, req, "trip-1");
+
+        expect(runoff?.tallies).toEqual({ "proposal-1": 1, "proposal-2": 2 });
+        expect(runoff?.myVote).toBe("proposal-2");
+        expect(runoff).not.toHaveProperty("results");
+      });
+
+      it("reveals the result to everyone once locked", async () => {
+        mockRunoffTrip(
+          { status: "LOCKED", lockedProposalId: "proposal-2" },
+          votes,
+        );
+
+        const { runoff } = await service.get(member, req, "trip-1");
+
+        expect(runoff?.tallies).toEqual({ "proposal-1": 1, "proposal-2": 2 });
+        expect(runoff?.results).toContainEqual({
+          userId: "member-2",
+          username: "other",
+          proposalId: "proposal-2",
+        });
+      });
+
+      it("keeps who voted private under anonymousVoting", async () => {
+        mockRunoffTrip({ status: "LOCKED", anonymousVoting: true }, votes);
+
+        const { runoff } = await service.get(member, req, "trip-1");
+
+        expect(runoff?.tallies).not.toBeNull();
+        expect(runoff).not.toHaveProperty("voters");
+        expect(runoff).not.toHaveProperty("results");
+      });
+
+      it("has no runoff block, and no extra query, without finalists", async () => {
+        prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+        prisma.proposal.findMany.mockResolvedValue([makeProposal()] as never);
+
+        const { runoff } = await service.get(owner, req, "trip-1");
+
+        expect(runoff).toBeNull();
+        expect(prisma.runoffVote.findMany).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe("live events", () => {
     let published: TripEvent[];
 

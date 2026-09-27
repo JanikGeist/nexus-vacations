@@ -59,6 +59,13 @@ export type TripEvent =
   | { type: "trip.settings.changed"; actorUserId: string }
   | { type: "trip.locked"; actorUserId: string; proposalId: string }
   | { type: "trip.unlocked"; actorUserId: string }
+  | { type: "runoff.started"; actorUserId: string }
+  | { type: "runoff.cancelled"; actorUserId: string }
+  /**
+   * Deliberately carries no proposalId: every viewer receives it, and the
+   * tally stays hidden from members until the lock.
+   */
+  | { type: "runoff.vote.changed"; actorUserId: string }
   | { type: "trip.deleted"; actorUserId: string }
   | { type: "access.changed"; actorUserId: string };
 

@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { Request } from "express";
-import type { Prisma, Trip } from "@prisma/client";
+import type { Prisma, RunoffVote, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
@@ -27,6 +27,8 @@ import type { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";
 import type { CreateProposalDto } from "./dto/create-proposal.dto";
 import type { CastVoteDto } from "./dto/cast-vote.dto";
 import type { LockTripDto } from "./dto/lock-trip.dto";
+import type { StartRunoffDto } from "./dto/start-runoff.dto";
+import type { CastRunoffVoteDto } from "./dto/cast-runoff-vote.dto";
 import type { CreateCommentDto } from "./dto/create-comment.dto";
 import { FilesClient, type FileStream } from "../files/files.client";
 import {
@@ -47,6 +49,24 @@ export interface LockedProposalSummary {
   label: string | null;
   lat: number;
   lng: number;
+}
+
+/**
+ * A runoff as one viewer sees it. The tally is the owner's to watch while the
+ * vote is open — members only learn it once the trip is locked, so nobody
+ * bandwagons onto the leader in the very situation a runoff exists to settle.
+ */
+export interface RunoffView {
+  finalistIds: string[];
+  votesCast: number;
+  /** The finalist the viewer picked, or null if they haven't voted. */
+  myVote: string | null;
+  /** Votes per finalist id; null while hidden from this viewer. */
+  tallies: Record<string, number> | null;
+  /** Who has voted, not for what. Omitted under anonymousVoting. */
+  voters?: { userId: string; username: string }[];
+  /** Who voted for what, once locked. Omitted under anonymousVoting. */
+  results?: { userId: string; username: string; proposalId: string }[];
 }
 
 export interface TripListItem extends Trip {
@@ -206,6 +226,18 @@ export class TripsService {
 
     const effectiveOriginCode = originOverride ?? trip.originCountry ?? null;
 
+    // Only a trip that has had a runoff pays for the extra query.
+    const finalistIds = proposals.filter((p) => p.isFinalist).map((p) => p.id);
+    const runoff = finalistIds.length
+      ? this.mapRunoff(
+          trip,
+          finalistIds,
+          await this.prisma.runoffVote.findMany({ where: { tripId } }),
+          access,
+          identity.userId,
+        )
+      : null;
+
     return {
       ...trip,
       originCountry: trip.originCountry
@@ -216,6 +248,7 @@ export class TripsService {
         : null,
       originOverridden: originOverride !== undefined,
       myAccess: access,
+      runoff,
       proposals: proposals.map((p) =>
         this.mapProposal(p, trip, identity.userId, effectiveOriginCode),
       ),
@@ -324,7 +357,14 @@ export class TripsService {
     if (!proposal || proposal.tripId !== trip.id) {
       throw new BadRequestException("Proposal does not belong to this trip");
     }
+    // A runoff narrowed the field; locking outside it would make the vote
+    // pointless. The owner can still cancel the runoff first.
+    if (trip.status === "RUNOFF" && !proposal.isFinalist) {
+      throw new BadRequestException("Only a runoff finalist can be locked in");
+    }
 
+    // Finalists and runoff votes are left in place so the result stays
+    // visible on the decided trip; unlock is what clears them.
     const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { status: "LOCKED", lockedProposalId: proposal.id },
@@ -349,10 +389,18 @@ export class TripsService {
 
   async unlock(ownerUserId: string, tripId: string): Promise<Trip> {
     const trip = await this.getOwnedTrip(ownerUserId, tripId);
-    const updated = await this.prisma.trip.update({
-      where: { id: trip.id },
-      data: { status: "PLANNING", lockedProposalId: null },
-    });
+    // A reopened trip starts clean: any runoff that led to the lock is over.
+    const [, , updated] = await this.prisma.$transaction([
+      this.prisma.runoffVote.deleteMany({ where: { tripId: trip.id } }),
+      this.prisma.proposal.updateMany({
+        where: { tripId: trip.id, isFinalist: true },
+        data: { isFinalist: false },
+      }),
+      this.prisma.trip.update({
+        where: { id: trip.id },
+        data: { status: "PLANNING", lockedProposalId: null },
+      }),
+    ]);
 
     this.live.emit(trip.id, {
       type: "trip.unlocked",
@@ -370,6 +418,143 @@ export class TripsService {
     return updated;
   }
 
+  /**
+   * Breaks a stalemate. The owner names the finalists; proposals and up/down
+   * votes freeze, and every member gets one vote among the finalists until
+   * the owner locks one of them in (or cancels, back to planning).
+   */
+  async startRunoff(
+    ownerUserId: string,
+    tripId: string,
+    dto: StartRunoffDto,
+  ): Promise<Trip> {
+    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    this.assertPlanning(trip);
+
+    const found = await this.prisma.proposal.count({
+      where: { tripId: trip.id, id: { in: dto.proposalIds } },
+    });
+    if (found !== dto.proposalIds.length) {
+      throw new BadRequestException(
+        "Every finalist must be a proposal of this trip",
+      );
+    }
+
+    // Clearing first means leftovers from an earlier runoff can never leak
+    // into this one, whatever path ended it.
+    const [, , , updated] = await this.prisma.$transaction([
+      this.prisma.runoffVote.deleteMany({ where: { tripId: trip.id } }),
+      this.prisma.proposal.updateMany({
+        where: { tripId: trip.id, isFinalist: true },
+        data: { isFinalist: false },
+      }),
+      this.prisma.proposal.updateMany({
+        where: { tripId: trip.id, id: { in: dto.proposalIds } },
+        data: { isFinalist: true },
+      }),
+      this.prisma.trip.update({
+        where: { id: trip.id },
+        data: { status: "RUNOFF" },
+      }),
+    ]);
+
+    this.live.emit(trip.id, {
+      type: "runoff.started",
+      actorUserId: ownerUserId,
+    });
+
+    this.notifyAllMembers(updated, ownerUserId, {
+      channels: ["browser", "ntfy"],
+      title: `${trip.name}: runoff!`,
+      body: `It's down to ${dto.proposalIds.length} finalists — you get one vote.`,
+      contextKey: "vacations-runoff-started",
+      data: { tripId: trip.id },
+    });
+
+    return updated;
+  }
+
+  async cancelRunoff(ownerUserId: string, tripId: string): Promise<void> {
+    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    this.assertInRunoff(trip);
+
+    await this.prisma.$transaction([
+      this.prisma.runoffVote.deleteMany({ where: { tripId: trip.id } }),
+      this.prisma.proposal.updateMany({
+        where: { tripId: trip.id, isFinalist: true },
+        data: { isFinalist: false },
+      }),
+      this.prisma.trip.update({
+        where: { id: trip.id },
+        data: { status: "PLANNING" },
+      }),
+    ]);
+
+    this.live.emit(trip.id, {
+      type: "runoff.cancelled",
+      actorUserId: ownerUserId,
+    });
+  }
+
+  /** One vote per member; casting again moves it to another finalist. */
+  async castRunoffVote(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    dto: CastRunoffVoteDto,
+  ): Promise<void> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access?.write)
+      throw new ForbiddenException("No write access to this trip");
+    this.assertInRunoff(trip);
+
+    const proposal = await this.prisma.proposal.findUnique({
+      where: { id: dto.proposalId },
+    });
+    if (!proposal || proposal.tripId !== trip.id || !proposal.isFinalist) {
+      throw new BadRequestException("That proposal is not a runoff finalist");
+    }
+
+    const username = identity.username || identity.userId;
+    await this.prisma.runoffVote.upsert({
+      where: { tripId_userId: { tripId: trip.id, userId: identity.userId } },
+      create: {
+        tripId: trip.id,
+        proposalId: proposal.id,
+        userId: identity.userId,
+        username,
+      },
+      update: { proposalId: proposal.id, username },
+    });
+
+    this.live.emit(trip.id, {
+      type: "runoff.vote.changed",
+      actorUserId: identity.userId,
+    });
+  }
+
+  async removeRunoffVote(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+  ): Promise<void> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access?.write)
+      throw new ForbiddenException("No write access to this trip");
+    this.assertInRunoff(trip);
+
+    await this.prisma.runoffVote.deleteMany({
+      where: { tripId: trip.id, userId: identity.userId },
+    });
+
+    this.live.emit(trip.id, {
+      type: "runoff.vote.changed",
+      actorUserId: identity.userId,
+    });
+  }
+
   async createProposal(
     identity: Identity,
     req: Request,
@@ -380,7 +565,7 @@ export class TripsService {
     const access = await this.authorize(identity, req, trip);
     if (!access?.write)
       throw new ForbiddenException("No write access to this trip");
-    this.assertNotLocked(trip);
+    this.assertPlanning(trip);
 
     if (trip.maxProposalsPerUser !== null) {
       const count = await this.prisma.proposal.count({
@@ -437,7 +622,7 @@ export class TripsService {
     const trip = await this.getTripOr404(tripId);
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
-    this.assertNotLocked(trip);
+    this.assertPlanning(trip);
 
     const proposal = await this.getProposalOr404(tripId, proposalId);
     if (proposal.createdBy !== identity.userId && !access.owner) {
@@ -466,7 +651,7 @@ export class TripsService {
     const access = await this.authorize(identity, req, trip);
     if (!access?.write)
       throw new ForbiddenException("No write access to this trip");
-    this.assertNotLocked(trip);
+    this.assertPlanning(trip);
     await this.getProposalOr404(tripId, proposalId);
 
     const value = dto.value.toUpperCase();
@@ -494,7 +679,7 @@ export class TripsService {
     const access = await this.authorize(identity, req, trip);
     if (!access?.write)
       throw new ForbiddenException("No write access to this trip");
-    this.assertNotLocked(trip);
+    this.assertPlanning(trip);
     await this.getProposalOr404(tripId, proposalId);
 
     await this.prisma.vote.deleteMany({
@@ -885,11 +1070,23 @@ export class TripsService {
     });
   }
 
-  private assertNotLocked(trip: Trip): void {
+  /** Proposals and up/down votes only move while the trip is planning. */
+  private assertPlanning(trip: Trip): void {
     if (trip.status === "LOCKED") {
       throw new ConflictException(
         "Trip is locked — a decision has already been made",
       );
+    }
+    if (trip.status === "RUNOFF") {
+      throw new ConflictException(
+        "A runoff is in progress — proposals and votes are frozen",
+      );
+    }
+  }
+
+  private assertInRunoff(trip: Trip): void {
+    if (trip.status !== "RUNOFF") {
+      throw new ConflictException("This trip has no runoff in progress");
     }
   }
 
@@ -1051,6 +1248,45 @@ export class TripsService {
               username: v.username,
               value: v.value,
             })),
+          }),
+    };
+  }
+
+  private mapRunoff(
+    trip: Trip,
+    finalistIds: string[],
+    votes: RunoffVote[],
+    access: Access,
+    requestingUserId: string,
+  ): RunoffView {
+    const decided = trip.status === "LOCKED";
+    const showTallies = decided || access.owner;
+    const tallies = Object.fromEntries(finalistIds.map((id) => [id, 0]));
+    for (const v of votes)
+      tallies[v.proposalId] = (tallies[v.proposalId] ?? 0) + 1;
+
+    return {
+      finalistIds,
+      votesCast: votes.length,
+      myVote:
+        votes.find((v) => v.userId === requestingUserId)?.proposalId ?? null,
+      tallies: showTallies ? tallies : null,
+      ...(trip.anonymousVoting
+        ? {}
+        : {
+            voters: votes.map((v) => ({
+              userId: v.userId,
+              username: v.username,
+            })),
+            ...(decided
+              ? {
+                  results: votes.map((v) => ({
+                    userId: v.userId,
+                    username: v.username,
+                    proposalId: v.proposalId,
+                  })),
+                }
+              : {}),
           }),
     };
   }
