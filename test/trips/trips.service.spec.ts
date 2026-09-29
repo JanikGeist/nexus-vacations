@@ -16,7 +16,7 @@ import { UserClient } from "../../src/user/user.client";
 import { FilesClient } from "../../src/files/files.client";
 import { LinkPreviewService } from "../../src/link-preview/link-preview.service";
 import { TripEventBus, type TripEvent } from "../../src/live/trip-events";
-import type { Identity } from "../../src/authz/identity";
+import type { Identity } from "@janikgeist/nexus-authz";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
 const flush = () => new Promise((resolve) => setImmediate(resolve));

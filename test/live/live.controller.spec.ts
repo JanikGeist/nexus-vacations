@@ -7,7 +7,7 @@ import { LiveService } from "../../src/live/live.service";
 import { PresenceRegistry } from "../../src/live/presence.registry";
 import { TripEventBus } from "../../src/live/trip-events";
 import { TripsService } from "../../src/trips/trips.service";
-import type { Identity } from "../../src/authz/identity";
+import type { Identity } from "@janikgeist/nexus-authz";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 

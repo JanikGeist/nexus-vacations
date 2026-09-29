@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { type Identity } from "@janikgeist/nexus-authz";
 import type { Request } from "express";
 import type { Prisma, RunoffVote, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -20,7 +21,6 @@ import {
   NotificationsClient,
   type OutgoingNotification,
 } from "../notifications/notifications.client";
-import type { Identity } from "../authz/identity";
 import type { CreateTripDto } from "./dto/create-trip.dto";
 import type { UpdateTripDto } from "./dto/update-trip.dto";
 import type { UpdateTripSettingsDto } from "./dto/update-trip-settings.dto";

@@ -13,10 +13,12 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import {
+  CurrentIdentity,
+  ForwardedIdentityGuard,
+  type Identity,
+} from "@janikgeist/nexus-authz";
 import type { Request, Response } from "express";
-import { ForwardedIdentityGuard } from "../authz/forwarded-identity.guard";
-import { CurrentIdentity } from "../authz/identity.decorator";
-import type { Identity } from "../authz/identity";
 import { TripsService } from "./trips.service";
 import { DestinationsService } from "../destinations/destinations.service";
 import { GeocodingClient } from "../geocoding/geocoding.client";

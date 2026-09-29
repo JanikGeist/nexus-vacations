@@ -1,12 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Readable } from "stream";
 import type { ReadableStream as WebReadableStream } from "stream/web";
-import * as jwt from "jsonwebtoken";
+import { DelegationTokenService } from "@janikgeist/nexus-authz";
 
 const FILES_URL = process.env["FILES_URL"] ?? "http://nexus-files:3000";
-const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
-const INTERNAL_JWT_ISSUER =
-  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
   process.env["FILES_TIMEOUT_MS"] ?? "10000",
   10,
@@ -45,6 +42,8 @@ export interface FileStream {
 export class FilesClient {
   private readonly logger = new Logger(FilesClient.name);
 
+  constructor(private readonly tokens: DelegationTokenService) {}
+
   /**
    * Returns the file's owner and media type, or null when it does not exist.
    *
@@ -55,7 +54,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}`, {
-        headers: { authorization: `Bearer ${this.token()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign()}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
@@ -96,7 +95,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}/stream`, {
-        headers: { authorization: `Bearer ${this.token()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign()}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
@@ -122,13 +121,5 @@ export class FilesClient {
         res.headers.get("content-type") ?? "application/octet-stream",
       contentLength: Number.isNaN(length) ? null : length,
     };
-  }
-
-  private token(): string {
-    return jwt.sign({ caller: "nexus-vacations" }, INTERNAL_JWT_SECRET, {
-      algorithm: "HS256",
-      issuer: INTERNAL_JWT_ISSUER,
-      expiresIn: 60,
-    });
   }
 }
