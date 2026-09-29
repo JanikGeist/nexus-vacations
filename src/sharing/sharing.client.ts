@@ -1,15 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { Request } from "express";
-import * as jwt from "jsonwebtoken";
+import { DelegationTokenService } from "@janikgeist/nexus-authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
   process.env["SHARING_TIMEOUT_MS"] ?? "5000",
   10,
 );
-const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
-const INTERNAL_JWT_ISSUER =
-  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
 
 export interface SharePermissions {
   read: boolean;
@@ -78,6 +75,8 @@ interface GrantedSharesPage {
 @Injectable()
 export class SharingClient {
   private readonly logger = new Logger(SharingClient.name);
+
+  constructor(private readonly tokens: DelegationTokenService) {}
 
   /**
    * Whether the requesting user (from the relayed headers) holds an active Share
@@ -180,7 +179,7 @@ export class SharingClient {
     url.searchParams.set("resourceId", tripId);
 
     const res = await fetch(url, {
-      headers: { authorization: `Bearer ${this.mintDelegationToken()}` },
+      headers: { authorization: `Bearer ${this.tokens.sign()}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -228,14 +227,6 @@ export class SharingClient {
         `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
       );
     }
-  }
-
-  private mintDelegationToken(): string {
-    return jwt.sign({ caller: "nexus-vacations" }, INTERNAL_JWT_SECRET, {
-      algorithm: "HS256",
-      issuer: INTERNAL_JWT_ISSUER,
-      expiresIn: 60,
-    });
   }
 
   private forwardedHeaders(req: Request): Record<string, string> {

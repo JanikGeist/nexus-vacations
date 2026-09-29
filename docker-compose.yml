@@ -1,6 +1,9 @@
 services:
   nexus-vacations:
-    build: .
+    build:
+      context: .
+      secrets:
+        - npm_token
     image: ${VACATIONS_IMAGE:-nexus-vacations:latest}
     container_name: nexus-vacations
     restart: unless-stopped
@@ -23,3 +26,8 @@ services:
 networks:
   nexus-net:
     external: true
+
+secrets:
+  # Classic PAT with only read:packages, for installing @janikgeist/* from GitHub Packages.
+  npm_token:
+    file: ${HOME}/.npm-token

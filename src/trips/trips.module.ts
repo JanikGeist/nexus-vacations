@@ -1,7 +1,6 @@
 import { Module } from "@nestjs/common";
 import { TripsController } from "./trips.controller";
 import { TripsService } from "./trips.service";
-import { AuthzModule } from "../authz/authz.module";
 import { SharingModule } from "../sharing/sharing.module";
 import { DestinationsModule } from "../destinations/destinations.module";
 import { GeocodingModule } from "../geocoding/geocoding.module";
@@ -14,7 +13,6 @@ import { LiveController } from "../live/live.controller";
 
 @Module({
   imports: [
-    AuthzModule,
     SharingModule,
     DestinationsModule,
     GeocodingModule,
