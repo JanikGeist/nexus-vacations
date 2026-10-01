@@ -4,6 +4,7 @@ import { PrismaService } from "./prisma/prisma.service";
 import { AuthzModule } from "@janikgeist/nexus-authz";
 import {
   MessagingModule,
+  prismaIdempotencyStore,
   prismaOutboxStore,
 } from "@janikgeist/nexus-messaging";
 import type { Prisma } from "@prisma/client";
@@ -23,6 +24,11 @@ import { HealthController } from "./health/health.controller";
           prismaOutboxStore<Prisma.TransactionClient>(
             (tx) => (tx ?? prisma).outboxMessage,
           ),
+      },
+      idempotency: {
+        inject: [PrismaService],
+        useFactory: (prisma: PrismaService) =>
+          prismaIdempotencyStore(() => prisma.processedMessage),
       },
     }),
     SharingModule,
