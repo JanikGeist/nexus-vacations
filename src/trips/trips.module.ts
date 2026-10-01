@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { TripsController } from "./trips.controller";
 import { TripsService } from "./trips.service";
+import { UserCleanupConsumer } from "./user-cleanup.consumer";
 import { SharingModule } from "../sharing/sharing.module";
 import { DestinationsModule } from "../destinations/destinations.module";
 import { GeocodingModule } from "../geocoding/geocoding.module";
@@ -26,6 +27,6 @@ import { LiveController } from "../live/live.controller";
   // TripsService for its membership check, while LiveModule stays a leaf that
   // TripsService depends on for publishing.
   controllers: [TripsController, LiveController],
-  providers: [TripsService],
+  providers: [TripsService, UserCleanupConsumer],
 })
 export class TripsModule {}
