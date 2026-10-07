@@ -1,7 +1,7 @@
 {
   "name": "nexus-vacations",
   "version": "1.0.0",
-  "description": "Nexus Vacations service — collaborative vacation planning: propose locations, vote, lock in a decision",
+  "description": "Nexus Vacations service \u2014 collaborative vacation planning: propose locations, vote, lock in a decision",
   "scripts": {
     "build": "nest build && npm run copy:destination-data",
     "copy:destination-data": "cp src/destinations/*.generated.json dist/src/destinations/",
@@ -17,7 +17,8 @@
     "prisma:migrate:dev": "prisma migrate dev",
     "build:countries": "ts-node scripts/build-countries.ts",
     "build:airports": "ts-node scripts/build-airports.ts",
-    "build:destination-data": "npm run build:countries && npm run build:airports"
+    "build:destination-data": "npm run build:countries && npm run build:airports",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\""
   },
   "dependencies": {
     "@janikgeist/nexus-authz": "0.3.0",
@@ -35,6 +36,7 @@
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
+    "@janikgeist/nexus-config": "0.1.0",
     "@nestjs/cli": "^10.4.0",
     "@nestjs/schematics": "^10.1.0",
     "@nestjs/testing": "^10.4.0",
@@ -42,12 +44,8 @@
     "@types/jest": "^29.5.12",
     "@types/node": "^20.16.0",
     "@types/supertest": "^6.0.3",
-    "@typescript-eslint/eslint-plugin": "^7.18.0",
-    "@typescript-eslint/parser": "^7.18.0",
     "airport-data-js": "^3.1.0",
-    "eslint": "^8.57.0",
-    "eslint-config-prettier": "^9.1.0",
-    "eslint-plugin-prettier": "^5.2.1",
+    "eslint": "^9.39.5",
     "jest": "^29.7.0",
     "jest-mock-extended": "^3.0.7",
     "prettier": "^3.3.3",
@@ -58,5 +56,6 @@
     "typescript": "^5.5.4",
     "world-atlas": "^2.0.2",
     "world-countries": "^5.1.0"
-  }
+  },
+  "prettier": "@janikgeist/nexus-config/prettier"
 }

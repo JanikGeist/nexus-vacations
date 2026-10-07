@@ -157,7 +157,7 @@ describe("DestinationsService — search URL configuration", () => {
       };
       const {
         DestinationsService: FreshService,
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
       } = require("../../src/destinations/destinations.service");
       service = new FreshService();
     });
@@ -175,7 +175,7 @@ describe("DestinationsService — search URL configuration", () => {
       };
       const {
         DestinationsService: FreshService,
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
       } = require("../../src/destinations/destinations.service");
       service = new FreshService();
     });

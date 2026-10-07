@@ -9,7 +9,7 @@ describe("link preview config", () => {
   function load(env: Record<string, string>) {
     process.env = { ...original, ...env };
     jest.resetModules();
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("../../src/link-preview/link-preview.config") as Record<
       string,
       unknown
