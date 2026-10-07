@@ -1,11 +1,8 @@
-import {
-  ForbiddenException,
-  INestApplication,
-  ValidationPipe,
-} from "@nestjs/common";
+import { ForbiddenException, INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import type { AddressInfo } from "node:net";
+import { configureApp } from "../../src/app.setup";
 import { LiveController } from "../../src/live/live.controller";
 import { LiveModule } from "../../src/live/live.module";
 import { TripsService } from "../../src/trips/trips.service";
@@ -43,15 +40,10 @@ describe("live channel over HTTP", () => {
       providers: [{ provide: TripsService, useValue: trips }],
     }).compile();
 
-    // Mirrors main.ts, so the DTO behaves here as it does in production.
+    // The production pipeline, so the DTO and the error bodies behave here as
+    // they do in production.
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
+    configureApp(app);
     bus = app.get(TripEventBus);
     await app.listen(0);
 
@@ -207,6 +199,11 @@ describe("live channel over HTTP", () => {
       });
 
       expect(res.status).toBe(400);
+      expect(res.headers.get("content-type")).toMatch(
+        /^application\/problem\+json/,
+      );
+      const body = (await res.json()) as { errors: { field: string }[] };
+      expect(body.errors.map((e) => e.field)).toContain("view.kind");
     });
 
     it("rejects a scoped view with no id", async () => {
