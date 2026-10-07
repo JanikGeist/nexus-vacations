@@ -22,10 +22,10 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 // Neither package resolves as an ES default import under this project's
 // tsconfig (no esModuleInterop) — see build-countries.ts for the same issue.
-/* eslint-disable @typescript-eslint/no-var-requires */
+/* eslint-disable @typescript-eslint/no-require-imports */
 const worldCountries = require("world-countries") as WorldCountry[];
 const airportData = require("airport-data-js");
-/* eslint-enable @typescript-eslint/no-var-requires */
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 interface WorldCountry {
   cca2: string;
@@ -112,4 +112,4 @@ async function main() {
   );
 }
 
-main();
+void main();

@@ -21,11 +21,11 @@ import { join } from "node:path";
 // `.default`), and topojson-client ships no declarations at all. Shapes are
 // documented at https://github.com/topojson/{world-atlas,topojson-client}
 // and https://github.com/mledoze/countries.
-/* eslint-disable @typescript-eslint/no-var-requires */
+/* eslint-disable @typescript-eslint/no-require-imports */
 const worldCountries = require("world-countries");
 const { feature } = require("topojson-client");
 const topology = require("world-atlas/countries-50m.json");
-/* eslint-enable @typescript-eslint/no-var-requires */
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 // Geometries in the topojson whose numeric id has no ISO 3166-1 counterpart in
 // world-countries — disputed or unpopulated territories. Point-in-polygon

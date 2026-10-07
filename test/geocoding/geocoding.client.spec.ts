@@ -276,10 +276,11 @@ describe("GeocodingClient", () => {
     let Fresh!: typeof GeocodingClient;
     jest.isolateModules(() => {
       process.env = { ...ORIGINAL_ENV, GEOCODER_CACHE_MAX: "2" };
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      /* eslint-disable @typescript-eslint/no-require-imports -- a fresh copy that re-reads the env */
       ({
         GeocodingClient: Fresh,
       } = require("../../src/geocoding/geocoding.client"));
+      /* eslint-enable @typescript-eslint/no-require-imports */
     });
     const client = new Fresh();
 
@@ -298,10 +299,11 @@ describe("GeocodingClient", () => {
     let Fresh!: typeof GeocodingClient;
     jest.isolateModules(() => {
       process.env = { ...ORIGINAL_ENV, GEOCODER_URL: "http://photon:2322/api" };
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      /* eslint-disable @typescript-eslint/no-require-imports -- a fresh copy that re-reads the env */
       ({
         GeocodingClient: Fresh,
       } = require("../../src/geocoding/geocoding.client"));
+      /* eslint-enable @typescript-eslint/no-require-imports */
     });
 
     mockFetchOnce(LISBON);

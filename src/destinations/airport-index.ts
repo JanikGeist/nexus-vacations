@@ -8,7 +8,7 @@ import { haversineKm } from "./geo";
 // This require() is invisible to tsc, so `nest build` alone would silently
 // leave dist/ without it — `npm run build`'s copy:destination-data step
 // exists specifically to put this file next to the compiled airport-index.js.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const AIRPORTS = require("./airports.generated.json") as Airport[];
 
 export interface Airport {

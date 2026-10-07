@@ -2,7 +2,7 @@ import {
   KNOWN_UNMAPPED,
   computeCountries,
 } from "../../scripts/build-countries";
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const committed = require("../../src/destinations/countries.generated.json");
 
 /**

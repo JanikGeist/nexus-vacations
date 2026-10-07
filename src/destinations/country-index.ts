@@ -5,7 +5,7 @@ import { bboxContains, pointInGeometry } from "./geo";
 //
 // This require() is invisible to tsc — see the matching note in
 // airport-index.ts for why `npm run build` copies it into dist/ explicitly.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const raw = require("./countries.generated.json") as RawCountry[];
 
 interface RawCountry {
