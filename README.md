@@ -68,7 +68,30 @@ the trip's proposals, votes and comments via the schema — and first revokes th
 trip's `Share` rows in nexus-sharing, so removed members don't keep a dangling
 grant that `GET /shares/granted` would otherwise return forever. Share
 revocation is best-effort: if nexus-sharing is unreachable the trip is still
-deleted (logged, not thrown).
+deleted (logged, not thrown). Only once the trip is really gone are its chat
+room closed and its owner of record cleared, each in its own try.
+
+## Trip chat
+
+Every trip has a linked chat room in nexus-realtime (`sourceType: "trip"`). Its
+roster is the trip's roster, read live from nexus-sharing over there, so this
+service never adds or removes a chat member. It only:
+
+- opens the room when a trip is created (and registers the creator as owner of
+  record in nexus-sharing), caching the id in the nullable `Trip.chatRoomId`;
+- re-asserts the room's title on rename;
+- closes the room on delete.
+
+All of it is best-effort: a trip create never fails because nexus-realtime or
+nexus-sharing hiccuped. `POST /:tripId/chat` is the repair path any member may
+call (idempotent, always owned by the trip's creator). For trips from before the
+chat, run `npm run backfill:chat` (in the image:
+`node dist/scripts/backfill-chat.js`); it exits 1 and lists trips still missing
+a room or an owner of record, and is safe to re-run.
+
+Config: `REALTIME_URL` (default `http://nexus-realtime:3000`),
+`REALTIME_TIMEOUT_MS` (default 5000). nexus-realtime's `ALLOWED_CALLERS` must list
+`nexus-vacations`.
 
 ## Destination info: distance, nearest airport, and a flight-search link
 
