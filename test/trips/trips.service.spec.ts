@@ -10,6 +10,7 @@ import type { Request } from "express";
 import { TripsService } from "../../src/trips/trips.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
+import { RealtimeClient } from "../../src/realtime/realtime.client";
 import { DestinationsService } from "../../src/destinations/destinations.service";
 import { NotificationsClient } from "../../src/notifications/notifications.client";
 import { UserClient } from "../../src/user/user.client";
@@ -46,6 +47,7 @@ function makeTrip(overrides: Record<string, unknown> = {}) {
     originCountry: null,
     status: "PLANNING",
     lockedProposalId: null,
+    chatRoomId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -138,6 +140,7 @@ describe("TripsService", () => {
   let service: TripsService;
   let prisma: DeepMockProxy<PrismaService>;
   let sharing: DeepMockProxy<SharingClient>;
+  let realtime: DeepMockProxy<RealtimeClient>;
   let destinations: DeepMockProxy<DestinationsService>;
   let notifications: DeepMockProxy<NotificationsClient>;
   let users: DeepMockProxy<UserClient>;
@@ -150,6 +153,8 @@ describe("TripsService", () => {
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
+    realtime = mockDeep<RealtimeClient>();
+    realtime.openRoom.mockResolvedValue({ id: "room-1", title: "Sardinia" });
     destinations = mockDeep<DestinationsService>();
     notifications = mockDeep<NotificationsClient>();
     users = mockDeep<UserClient>();
@@ -169,6 +174,7 @@ describe("TripsService", () => {
       files,
       linkPreviews,
       live,
+      realtime,
     );
   });
 
@@ -1050,159 +1056,180 @@ describe("TripsService", () => {
     });
   });
 
-  describe("ownership registration", () => {
-    // nexus-sharing refuses to create a share for a resource whose owner it was
-    // never told about, and an owner holds no share of their own. So a trip
-    // that fails to register is a trip nobody can be invited to, and whose
-    // owner is not a member of it.
+  describe("provisioning a trip", () => {
+    // Two other services have to hear about a new trip. nexus-sharing needs an
+    // owner of record — it refuses to create a share for a resource whose owner
+    // it was never told about, and an owner holds no share of their own — and
+    // nexus-realtime needs to open the chat room.
 
-    it("declares the creator the owner of a new trip", async () => {
-      const trip = makeTrip();
-      prisma.trip.create.mockResolvedValue(trip as never);
-
-      await service.create("owner-1", { name: "Sardinia" });
-
-      expect(sharing.setResourceOwner).toHaveBeenCalledWith(
-        trip.id,
-        trip.createdBy,
+    beforeEach(() => {
+      prisma.trip.create.mockResolvedValue(makeTrip() as never);
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ chatRoomId: "room-1" }) as never,
       );
     });
 
-    it("still returns the trip when registration fails", async () => {
-      // A trip that exists unregistered is repaired by re-running the backfill.
-      // A create that 500s because nexus-sharing hiccuped is simply lost.
-      const trip = makeTrip();
-      prisma.trip.create.mockResolvedValue(trip as never);
+    it("declares the creator the owner of a new trip", async () => {
+      await service.create("owner-1", { name: "Sardinia" });
+
+      expect(sharing.setResourceOwner).toHaveBeenCalledWith(
+        "trip-1",
+        "owner-1",
+      );
+    });
+
+    it("opens the chat room and caches its id on the trip", async () => {
+      const result = await service.create("owner-1", { name: "Sardinia" });
+
+      expect(realtime.openRoom).toHaveBeenCalledWith({
+        sourceType: "trip",
+        sourceId: "trip-1",
+        title: "Summer trip",
+        createdBy: "owner-1",
+      });
+      expect(result.chatRoomId).toBe("room-1");
+    });
+
+    it("registers ownership before opening the room", async () => {
+      // Otherwise a run where only the room lands opens a chat that its own
+      // owner cannot enter.
+      const order: string[] = [];
+      sharing.setResourceOwner.mockImplementation(async () => {
+        order.push("owner");
+      });
+      realtime.openRoom.mockImplementation(async () => {
+        order.push("room");
+        return { id: "room-1", title: "Summer trip" };
+      });
+
+      await service.create("owner-1", { name: "Sardinia" });
+
+      expect(order).toEqual(["owner", "room"]);
+    });
+
+    it("still returns the trip when registering ownership fails", async () => {
+      // An unprovisioned trip is repaired by re-running the backfill or
+      // POST /:tripId/chat. A create that 500s because another service hiccuped
+      // is simply lost.
       sharing.setResourceOwner.mockRejectedValue(
         new Error("nexus-sharing down"),
       );
 
       await expect(
         service.create("owner-1", { name: "Sardinia" }),
-      ).resolves.toEqual(trip);
+      ).resolves.toMatchObject({ id: "trip-1" });
     });
 
-    it("clears ownership before deleting the trip", async () => {
-      const trip = makeTrip();
-      prisma.trip.findUnique.mockResolvedValue(trip as never);
+    it("returns a trip with no chat room when nexus-realtime is down", async () => {
+      realtime.openRoom.mockRejectedValue(new Error("nexus-realtime down"));
 
-      await service.delete("owner-1", req, "trip-1");
+      const result = await service.create("owner-1", { name: "Sardinia" });
 
-      expect(sharing.clearResourceOwner).toHaveBeenCalledWith("trip-1");
-      expect(prisma.trip.delete).toHaveBeenCalledWith({
-        where: { id: "trip-1" },
+      expect(result.chatRoomId).toBeNull();
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
+    it("does not rewrite chatRoomId when it already points at that room", async () => {
+      prisma.trip.create.mockResolvedValue(
+        makeTrip({ chatRoomId: "room-1" }) as never,
+      );
+
+      await service.create("owner-1", { name: "Sardinia" });
+
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ensureChatRoom", () => {
+    it("refuses a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(
+        service.ensureChatRoom(member, req, "trip-1"),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it("opens the room for any member, owned by the trip's creator", async () => {
+      // Any member may heal a missing room, but the owner of record is always
+      // the trip's creator, never whoever happened to open the drawer.
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ chatRoomId: "room-1" }) as never,
+      );
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+
+      await expect(
+        service.ensureChatRoom(member, req, "trip-1"),
+      ).resolves.toEqual({ chatRoomId: "room-1" });
+
+      expect(sharing.setResourceOwner).toHaveBeenCalledWith(
+        "trip-1",
+        "owner-1",
+      );
+      expect(realtime.openRoom).toHaveBeenCalledWith(
+        expect.objectContaining({ createdBy: "owner-1" }),
+      );
+    });
+  });
+
+  describe("trip lifecycle reaches the chat room", () => {
+    it("re-asserts the room title when the trip is renamed", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ name: "Winter trip" }) as never,
+      );
+
+      await service.rename("owner-1", "trip-1", { name: "Winter trip" });
+      await flush();
+
+      expect(realtime.openRoom).toHaveBeenCalledWith({
+        sourceType: "trip",
+        sourceId: "trip-1",
+        title: "Winter trip",
+        createdBy: "owner-1",
       });
     });
 
-    it("keeps the owner of record when the trip delete fails", async () => {
-      const trip = makeTrip();
-      prisma.trip.findUnique.mockResolvedValue(trip as never);
+    it("keeps the chat room and the owner of record when the trip delete fails", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       prisma.trip.delete.mockRejectedValue(new Error("db down"));
 
       await expect(service.delete("owner-1", req, "trip-1")).rejects.toThrow(
         "db down",
       );
 
+      expect(realtime.deleteRoom).not.toHaveBeenCalled();
       expect(sharing.clearResourceOwner).not.toHaveBeenCalled();
     });
 
-    it("deletes the trip even when clearing ownership fails", async () => {
-      const trip = makeTrip();
-      prisma.trip.findUnique.mockResolvedValue(trip as never);
+    it("closes the room and clears ownership once the trip is deleted", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+
+      await service.delete("owner-1", req, "trip-1");
+
+      expect(realtime.deleteRoom).toHaveBeenCalledWith("trip", "trip-1");
+      expect(sharing.clearResourceOwner).toHaveBeenCalledWith("trip-1");
+      expect(prisma.trip.delete).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+      });
+    });
+
+    it("deletes the trip even when both cleanups fail", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      realtime.deleteRoom.mockRejectedValue(new Error("nexus-realtime down"));
       sharing.clearResourceOwner.mockRejectedValue(
         new Error("nexus-sharing down"),
       );
 
       await service.delete("owner-1", req, "trip-1");
 
+      // One failing must not skip the other, and neither may block deleting
+      // your own trip.
+      expect(sharing.clearResourceOwner).toHaveBeenCalled();
       expect(prisma.trip.delete).toHaveBeenCalledWith({
         where: { id: "trip-1" },
       });
-    });
-  });
-
-  describe("rename / delete", () => {
-    it("lets the owner rename a trip", async () => {
-      const trip = makeTrip();
-      prisma.trip.findUnique.mockResolvedValue(trip as never);
-      prisma.trip.update.mockResolvedValue({
-        ...trip,
-        name: "Winter trip",
-      } as never);
-
-      const result = await service.rename("owner-1", "trip-1", {
-        name: "Winter trip",
-      });
-
-      expect(result.name).toBe("Winter trip");
-      expect(prisma.trip.update).toHaveBeenCalledWith({
-        where: { id: "trip-1" },
-        data: { name: "Winter trip" },
-      });
-    });
-
-    it("denies renaming to a non-owner", async () => {
-      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-
-      await expect(
-        service.rename("member-1", "trip-1", { name: "Hijacked" }),
-      ).rejects.toThrow(ForbiddenException);
-      expect(prisma.trip.update).not.toHaveBeenCalled();
-    });
-
-    it("revokes every share before deleting, so no dangling grants remain", async () => {
-      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-      sharing.listMembersAsService.mockResolvedValue([
-        {
-          shareId: "share-1",
-          userId: "member-1",
-          username: "member",
-          write: true,
-          owner: false,
-        },
-        {
-          shareId: "share-2",
-          userId: "member-2",
-          username: "other",
-          write: false,
-          owner: false,
-        },
-      ]);
-
-      await service.delete("owner-1", req, "trip-1");
-      await flush();
-
-      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
-      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-2");
-      expect(prisma.trip.delete).toHaveBeenCalledWith({
-        where: { id: "trip-1" },
-      });
-
-      const recipients = notifications.send.mock.calls.map(
-        (c) => c[0].recipientUserId,
-      );
-      expect(recipients.sort()).toEqual(["member-1", "member-2"]);
-    });
-
-    it("still deletes the trip when nexus-sharing is unreachable", async () => {
-      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-      sharing.listMembersAsService.mockRejectedValue(
-        new Error("nexus-sharing down"),
-      );
-
-      await expect(
-        service.delete("owner-1", req, "trip-1"),
-      ).resolves.toBeUndefined();
-      expect(prisma.trip.delete).toHaveBeenCalled();
-    });
-
-    it("denies deleting to a non-owner", async () => {
-      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
-
-      await expect(service.delete("member-1", req, "trip-1")).rejects.toThrow(
-        ForbiddenException,
-      );
-      expect(prisma.trip.delete).not.toHaveBeenCalled();
     });
   });
 

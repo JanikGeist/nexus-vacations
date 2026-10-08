@@ -3,6 +3,7 @@ import { TripsController } from "./trips.controller";
 import { TripsService } from "./trips.service";
 import { UserCleanupConsumer } from "./user-cleanup.consumer";
 import { SharingModule } from "../sharing/sharing.module";
+import { RealtimeModule } from "../realtime/realtime.module";
 import { DestinationsModule } from "../destinations/destinations.module";
 import { GeocodingModule } from "../geocoding/geocoding.module";
 import { NotificationsModule } from "../notifications/notifications.module";
@@ -15,6 +16,7 @@ import { LiveController } from "../live/live.controller";
 @Module({
   imports: [
     SharingModule,
+    RealtimeModule,
     DestinationsModule,
     GeocodingModule,
     NotificationsModule,
