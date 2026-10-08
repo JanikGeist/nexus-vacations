@@ -10,6 +10,7 @@ import { type Identity } from "@janikgeist/nexus-authz";
 import type { Request } from "express";
 import type { Prisma, RunoffVote, Trip } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { RealtimeClient } from "../realtime/realtime.client";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
 import { DestinationsService } from "../destinations/destinations.service";
@@ -37,6 +38,12 @@ import {
 } from "../link-preview/link-preview.service";
 import { extractFirstUrl } from "../link-preview/extract-urls";
 import { TripEventBus } from "../live/trip-events";
+
+/** A trip after provisionTrip, and whether its owner of record landed. */
+export interface ProvisionedTrip {
+  trip: Trip;
+  ownerRegistered: boolean;
+}
 
 export interface Access {
   owner: boolean;
@@ -156,6 +163,7 @@ export class TripsService {
     private readonly files: FilesClient,
     private readonly linkPreviews: LinkPreviewService,
     private readonly live: TripEventBus,
+    private readonly realtime: RealtimeClient,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -163,31 +171,86 @@ export class TripsService {
       data: { name: dto.name, createdBy: ownerUserId },
     });
 
-    await this.registerOwnership(trip);
-
-    return trip;
+    return (await this.provisionTrip(trip)).trip;
   }
 
   /**
-   * Tells nexus-sharing who owns this trip.
+   * The two things a new trip needs from other services: an owner of record in
+   * nexus-sharing, and a chat room in nexus-realtime.
    *
-   * Membership lives entirely in nexus-sharing, and an owner holds no share —
-   * so without this the owner is not a member of their own trip and, since
-   * granting now requires an owner of record, cannot invite anyone to it
-   * either.
+   * Also the repair path — re-running it is what POST /:tripId/chat and the
+   * backfill script do, so both are safe to call on a trip that is already
+   * fully provisioned.
    *
-   * Best-effort: an unregistered trip is repaired by re-running the backfill,
-   * whereas a trip create that fails because nexus-sharing was briefly down is
-   * simply lost.
+   * Ownership first: it is what makes the owner a member of their own trip, so
+   * if only one of the two lands, the chat that opens is one they can actually
+   * enter.
+   *
+   * Both are best-effort and separately guarded. A trip that exists without its
+   * chat is degraded and repairable; a trip create that 500s because another
+   * service hiccuped is simply lost. Awaited rather than fired and forgotten
+   * because the caller needs chatRoomId in the response, and both clients carry
+   * their own timeout.
    */
-  private async registerOwnership(trip: Trip): Promise<void> {
+  private async provisionTrip(trip: Trip): Promise<ProvisionedTrip> {
+    let ownerRegistered = true;
     try {
       await this.sharing.setResourceOwner(trip.id, trip.createdBy);
     } catch (err: unknown) {
+      ownerRegistered = false;
       this.logger.warn(
         `Failed to register ownership of trip ${trip.id}: ${String(err)}`,
       );
     }
+
+    try {
+      const room = await this.realtime.openRoom({
+        sourceType: "trip",
+        sourceId: trip.id,
+        title: trip.name,
+        createdBy: trip.createdBy,
+      });
+      if (room.id === trip.chatRoomId) return { trip, ownerRegistered };
+
+      const updated = await this.prisma.trip.update({
+        where: { id: trip.id },
+        data: { chatRoomId: room.id },
+      });
+      return { trip: updated, ownerRegistered };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to open chat room for trip ${trip.id}: ${String(err)}`,
+      );
+      return { trip, ownerRegistered };
+    }
+  }
+
+  /**
+   * Ensures the trip has a chat room, for any member who opens the drawer.
+   *
+   * The healing path for a trip created while nexus-realtime was down, or one
+   * the backfill missed. Any member may call it: it is idempotent, and it
+   * always registers trip.createdBy as the owner rather than the caller.
+   */
+  async ensureChatRoom(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+  ): Promise<{ chatRoomId: string | null }> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity, req, trip);
+    if (!access) throw new ForbiddenException("Not a member of this trip");
+
+    const { trip: updated } = await this.provisionTrip(trip);
+    return { chatRoomId: updated.chatRoomId };
+  }
+
+  /**
+   * Same, with no identity check — for the backfill script only. Reports both
+   * steps, since either one failing leaves the trip in need of a re-run.
+   */
+  async provisionTripAsService(trip: Trip): Promise<ProvisionedTrip> {
+    return this.provisionTrip(trip);
   }
 
   /** Owned trips union trips nexus-sharing has granted this user access to. */
@@ -292,6 +355,23 @@ export class TripsService {
       data: { name: dto.name },
     });
     this.live.emit(trip.id, { type: "trip.renamed", actorUserId: ownerUserId });
+
+    // The chat room's title follows the trip's. Fire-and-forget: nothing in the
+    // response depends on it and a stale chat title is cosmetic. openRoom is a
+    // re-assertion, so it publishes room.renamed and open panels update live.
+    void this.realtime
+      .openRoom({
+        sourceType: "trip",
+        sourceId: trip.id,
+        title: updated.name,
+        createdBy: trip.createdBy,
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Failed to rename chat room for trip ${trip.id}: ${String(err)}`,
+        );
+      });
+
     return updated;
   }
 
@@ -326,9 +406,21 @@ export class TripsService {
 
     await this.prisma.trip.delete({ where: { id: trip.id } });
 
-    // Only once the trip is really gone: clearing first would leave a trip that
-    // survived a failed delete with no owner of record, unshareable by its
-    // owner. Separate try from the share revocation above.
+    // Only once the trip is really gone (a trip that survived a failed delete
+    // keeps its chat and its owner of record). Separate tries: one failing must
+    // not skip the other.
+    //
+    // A linked room resolves its roster from the trip on every request, so the
+    // one membership change nexus-realtime cannot work out for itself is that
+    // the trip stopped existing.
+    try {
+      await this.realtime.deleteRoom("trip", trip.id);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to close chat room for trip ${trip.id}: ${String(err)}`,
+      );
+    }
+
     try {
       await this.sharing.clearResourceOwner(trip.id);
     } catch (err: unknown) {

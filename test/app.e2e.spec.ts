@@ -5,6 +5,7 @@ import request = require("supertest");
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { SharingClient } from "../src/sharing/sharing.client";
 
 const IDENTITY = {
   "x-auth-request-user": "11111111-1111-4111-8111-111111111111",
@@ -17,11 +18,15 @@ const IDENTITY = {
 // validation pipe are the ones production runs.
 describe("HTTP pipeline (e2e)", () => {
   let app: INestApplication;
+  const prisma = mockDeep<PrismaService>();
+  const sharing = mockDeep<SharingClient>();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue(mockDeep<PrismaService>())
+      .useValue(prisma)
+      .overrideProvider(SharingClient)
+      .useValue(sharing)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -73,5 +78,40 @@ describe("HTTP pipeline (e2e)", () => {
       .expect(404)
       .expect("Content-Type", /^application\/problem\+json/);
     expect(res.body).toMatchObject({ status: 404, title: "Not Found" });
+  });
+
+  describe("POST /:tripId/chat", () => {
+    const TRIP = "22222222-2222-4222-8222-222222222222";
+
+    it("401s without identity headers", async () => {
+      await request(app.getHttpServer()).post(`/${TRIP}/chat`).expect(401);
+    });
+
+    it("404s a trip that does not exist", async () => {
+      prisma.trip.findUnique.mockResolvedValue(null);
+
+      const res = await request(app.getHttpServer())
+        .post(`/${TRIP}/chat`)
+        .set(IDENTITY)
+        .expect(404)
+        .expect("Content-Type", /^application\/problem\+json/);
+      expect(res.body).toMatchObject({ status: 404 });
+    });
+
+    it("refuses someone who is not a member of the trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue({
+        id: TRIP,
+        name: "Sardinia",
+        createdBy: "33333333-3333-4333-8333-333333333333",
+        chatRoomId: null,
+      } as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await request(app.getHttpServer())
+        .post(`/${TRIP}/chat`)
+        .set(IDENTITY)
+        .expect(403);
+      expect(sharing.setResourceOwner).not.toHaveBeenCalled();
+    });
   });
 });

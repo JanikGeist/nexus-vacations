@@ -364,6 +364,23 @@ export class TripsController {
     res.end(image.body);
   }
 
+  /**
+   * The trip's chat room id, opening the room if it does not exist yet.
+   *
+   * Any member, because it is idempotent and always registers the trip's owner
+   * rather than the caller. Kept off GET /:tripId so reads stay pure — this is
+   * the explicit repair for a trip created while nexus-realtime was down, or
+   * one the backfill missed, not something every page load pays for.
+   */
+  @Post(`${TRIP_ID}/chat`)
+  ensureChat(
+    @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
+    @Param("tripId") tripId: string,
+  ) {
+    return this.trips.ensureChatRoom(identity, req, tripId);
+  }
+
   @Get(`${TRIP_ID}/access`)
   @ApiParam({ name: "tripId", format: "uuid" })
   @McpTool({

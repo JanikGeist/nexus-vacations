@@ -19,7 +19,8 @@
     "build:airports": "ts-node scripts/build-airports.ts",
     "build:destination-data": "npm run build:countries && npm run build:airports",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "backfill:trip-owners": "node dist/scripts/backfill-trip-owners.js"
+    "backfill:trip-owners": "node dist/scripts/backfill-trip-owners.js",
+    "backfill:chat": "node dist/scripts/backfill-chat.js"
   },
   "dependencies": {
     "@janikgeist/nexus-authz": "0.3.0",
