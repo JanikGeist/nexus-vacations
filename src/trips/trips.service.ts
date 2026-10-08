@@ -324,9 +324,11 @@ export class TripsService {
       );
     }
 
-    // The trip is gone, so nexus-sharing should stop vouching for its owner.
-    // Separate try from the share revocation above: one failing must not skip
-    // the other.
+    await this.prisma.trip.delete({ where: { id: trip.id } });
+
+    // Only once the trip is really gone: clearing first would leave a trip that
+    // survived a failed delete with no owner of record, unshareable by its
+    // owner. Separate try from the share revocation above.
     try {
       await this.sharing.clearResourceOwner(trip.id);
     } catch (err: unknown) {
@@ -334,8 +336,6 @@ export class TripsService {
         `Failed to clear ownership of trip ${trip.id}: ${String(err)}`,
       );
     }
-
-    await this.prisma.trip.delete({ where: { id: trip.id } });
 
     // Anyone with the trip open is now looking at something that no longer
     // exists; the frame is what sends them back to the list.

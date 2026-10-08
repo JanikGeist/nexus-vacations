@@ -1094,6 +1094,18 @@ describe("TripsService", () => {
       });
     });
 
+    it("keeps the owner of record when the trip delete fails", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.delete.mockRejectedValue(new Error("db down"));
+
+      await expect(service.delete("owner-1", req, "trip-1")).rejects.toThrow(
+        "db down",
+      );
+
+      expect(sharing.clearResourceOwner).not.toHaveBeenCalled();
+    });
+
     it("deletes the trip even when clearing ownership fails", async () => {
       const trip = makeTrip();
       prisma.trip.findUnique.mockResolvedValue(trip as never);
