@@ -229,6 +229,57 @@ export class SharingClient {
     }
   }
 
+  /**
+   * Declares this service the owner of a trip it created.
+   *
+   * nexus-sharing refuses to create a share for a resource whose owner it was
+   * never told about — it cannot check an ownership claim made by a browser and
+   * deliberately calls nobody to ask — so without this, a trip's owner cannot
+   * invite anyone to it. It is also what makes the owner a member of their own
+   * trip: an owner holds no share, so before the registry existed nexus-sharing
+   * reported the creator of an uninvited-to trip as not belonging to it.
+   *
+   * Best-effort at every call site. An unregistered trip is a trip nobody can
+   * be invited to until the backfill re-runs; a trip create that fails because
+   * nexus-sharing hiccuped is a trip lost.
+   */
+  async setResourceOwner(tripId: string, ownerUserId: string): Promise<void> {
+    await this.ownerRequest("PUT", {
+      resourceType: "trip",
+      resourceId: tripId,
+      ownerUserId,
+    });
+  }
+
+  async clearResourceOwner(tripId: string): Promise<void> {
+    await this.ownerRequest("DELETE", {
+      resourceType: "trip",
+      resourceId: tripId,
+    });
+  }
+
+  private async ownerRequest(
+    method: "PUT" | "DELETE",
+    body: Record<string, string>,
+  ): Promise<void> {
+    const res = await fetch(`${SHARING_URL}/internal/resources/owner`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        ...this.tokens.authHeader(),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+  }
+
   private forwardedHeaders(req: Request): Record<string, string> {
     const pick = (name: string): string | undefined => {
       const v = req.headers[name];
