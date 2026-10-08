@@ -39,6 +39,12 @@ import {
 import { extractFirstUrl } from "../link-preview/extract-urls";
 import { TripEventBus } from "../live/trip-events";
 
+/** A trip after provisionTrip, and whether its owner of record landed. */
+export interface ProvisionedTrip {
+  trip: Trip;
+  ownerRegistered: boolean;
+}
+
 export interface Access {
   owner: boolean;
   write: boolean;
@@ -165,7 +171,7 @@ export class TripsService {
       data: { name: dto.name, createdBy: ownerUserId },
     });
 
-    return this.provisionTrip(trip);
+    return (await this.provisionTrip(trip)).trip;
   }
 
   /**
@@ -186,10 +192,12 @@ export class TripsService {
    * because the caller needs chatRoomId in the response, and both clients carry
    * their own timeout.
    */
-  private async provisionTrip(trip: Trip): Promise<Trip> {
+  private async provisionTrip(trip: Trip): Promise<ProvisionedTrip> {
+    let ownerRegistered = true;
     try {
       await this.sharing.setResourceOwner(trip.id, trip.createdBy);
     } catch (err: unknown) {
+      ownerRegistered = false;
       this.logger.warn(
         `Failed to register ownership of trip ${trip.id}: ${String(err)}`,
       );
@@ -202,17 +210,18 @@ export class TripsService {
         title: trip.name,
         createdBy: trip.createdBy,
       });
-      if (room.id === trip.chatRoomId) return trip;
+      if (room.id === trip.chatRoomId) return { trip, ownerRegistered };
 
-      return await this.prisma.trip.update({
+      const updated = await this.prisma.trip.update({
         where: { id: trip.id },
         data: { chatRoomId: room.id },
       });
+      return { trip: updated, ownerRegistered };
     } catch (err: unknown) {
       this.logger.warn(
         `Failed to open chat room for trip ${trip.id}: ${String(err)}`,
       );
-      return trip;
+      return { trip, ownerRegistered };
     }
   }
 
@@ -232,12 +241,15 @@ export class TripsService {
     const access = await this.authorize(identity, req, trip);
     if (!access) throw new ForbiddenException("Not a member of this trip");
 
-    const updated = await this.provisionTrip(trip);
+    const { trip: updated } = await this.provisionTrip(trip);
     return { chatRoomId: updated.chatRoomId };
   }
 
-  /** Same, with no identity check — for the backfill script only. */
-  async provisionTripAsService(trip: Trip): Promise<Trip> {
+  /**
+   * Same, with no identity check — for the backfill script only. Reports both
+   * steps, since either one failing leaves the trip in need of a re-run.
+   */
+  async provisionTripAsService(trip: Trip): Promise<ProvisionedTrip> {
     return this.provisionTrip(trip);
   }
 

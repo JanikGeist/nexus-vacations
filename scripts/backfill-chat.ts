@@ -26,23 +26,29 @@ async function main(): Promise<void> {
 
     const rows = await prisma.trip.findMany({ orderBy: { createdAt: "asc" } });
 
-    let withChat = 0;
+    let complete = 0;
     const stillMissing: string[] = [];
 
     for (const trip of rows) {
-      const updated = await trips.provisionTripAsService(trip);
-      if (updated.chatRoomId) withChat += 1;
-      else stillMissing.push(trip.id);
+      // provisionTrip swallows its own failures by design, so a miss shows up
+      // only in what it reports: a trip without a room id, or an owner of
+      // record that didn't land.
+      const { trip: updated, ownerRegistered } =
+        await trips.provisionTripAsService(trip);
+      const missing = [
+        ...(updated.chatRoomId ? [] : ["chat room"]),
+        ...(ownerRegistered ? [] : ["owner of record"]),
+      ];
+      if (missing.length === 0) complete += 1;
+      else stillMissing.push(`${trip.id} (no ${missing.join(", no ")})`);
     }
 
     console.log(
-      `Provisioned ${withChat}/${rows.length} trip(s) with a chat room.`,
+      `Provisioned ${complete}/${rows.length} trip(s) with a chat room and an owner of record.`,
     );
     if (stillMissing.length > 0) {
-      // provisionTrip swallows its own failures by design, so the only signal
-      // of a miss is a trip that came back without a room id.
-      console.log("\nNo chat room — re-run to retry:\n");
-      for (const id of stillMissing) console.log(`  ${id}`);
+      console.log("\nIncomplete — re-run to retry:\n");
+      for (const line of stillMissing) console.log(`  ${line}`);
       process.exitCode = 1;
     }
   } finally {

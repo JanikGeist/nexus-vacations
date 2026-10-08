@@ -1258,6 +1258,36 @@ describe("TripsService", () => {
     });
   });
 
+  describe("provisionTripAsService", () => {
+    it("reports an owner of record that didn't land, even with a room", async () => {
+      // The backfill's only way to tell this trip still needs a re-run.
+      sharing.setResourceOwner.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ chatRoomId: "room-1" }) as never,
+      );
+
+      const result = await service.provisionTripAsService(makeTrip() as never);
+
+      expect(result.ownerRegistered).toBe(false);
+      expect(result.trip.chatRoomId).toBe("room-1");
+    });
+
+    it("reports a fully provisioned trip", async () => {
+      prisma.trip.update.mockResolvedValue(
+        makeTrip({ chatRoomId: "room-1" }) as never,
+      );
+
+      await expect(
+        service.provisionTripAsService(makeTrip() as never),
+      ).resolves.toMatchObject({
+        ownerRegistered: true,
+        trip: { chatRoomId: "room-1" },
+      });
+    });
+  });
+
   describe("trip lifecycle reaches the chat room", () => {
     it("re-asserts the room title when the trip is renamed", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
