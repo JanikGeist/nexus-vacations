@@ -1050,6 +1050,77 @@ describe("TripsService", () => {
     });
   });
 
+  describe("ownership registration", () => {
+    // nexus-sharing refuses to create a share for a resource whose owner it was
+    // never told about, and an owner holds no share of their own. So a trip
+    // that fails to register is a trip nobody can be invited to, and whose
+    // owner is not a member of it.
+
+    it("declares the creator the owner of a new trip", async () => {
+      const trip = makeTrip();
+      prisma.trip.create.mockResolvedValue(trip as never);
+
+      await service.create("owner-1", { name: "Sardinia" });
+
+      expect(sharing.setResourceOwner).toHaveBeenCalledWith(
+        trip.id,
+        trip.createdBy,
+      );
+    });
+
+    it("still returns the trip when registration fails", async () => {
+      // A trip that exists unregistered is repaired by re-running the backfill.
+      // A create that 500s because nexus-sharing hiccuped is simply lost.
+      const trip = makeTrip();
+      prisma.trip.create.mockResolvedValue(trip as never);
+      sharing.setResourceOwner.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
+
+      await expect(
+        service.create("owner-1", { name: "Sardinia" }),
+      ).resolves.toEqual(trip);
+    });
+
+    it("clears ownership before deleting the trip", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+
+      await service.delete("owner-1", req, "trip-1");
+
+      expect(sharing.clearResourceOwner).toHaveBeenCalledWith("trip-1");
+      expect(prisma.trip.delete).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+      });
+    });
+
+    it("keeps the owner of record when the trip delete fails", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      prisma.trip.delete.mockRejectedValue(new Error("db down"));
+
+      await expect(service.delete("owner-1", req, "trip-1")).rejects.toThrow(
+        "db down",
+      );
+
+      expect(sharing.clearResourceOwner).not.toHaveBeenCalled();
+    });
+
+    it("deletes the trip even when clearing ownership fails", async () => {
+      const trip = makeTrip();
+      prisma.trip.findUnique.mockResolvedValue(trip as never);
+      sharing.clearResourceOwner.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
+
+      await service.delete("owner-1", req, "trip-1");
+
+      expect(prisma.trip.delete).toHaveBeenCalledWith({
+        where: { id: "trip-1" },
+      });
+    });
+  });
+
   describe("rename / delete", () => {
     it("lets the owner rename a trip", async () => {
       const trip = makeTrip();

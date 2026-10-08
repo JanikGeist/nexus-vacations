@@ -1,0 +1,52 @@
+import type { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { SharingClient } from "../../src/sharing/sharing.client";
+
+describe("SharingClient owner of record", () => {
+  const tokens = {
+    authHeader: () => ({ authorization: "Bearer token" }),
+  } as unknown as DelegationTokenService;
+  let client: SharingClient;
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    client = new SharingClient(tokens);
+    fetchMock = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+  });
+
+  afterEach(() => fetchMock.mockRestore());
+
+  it("registers a trip's owner with a delegation token", async () => {
+    await client.setResourceOwner("trip-1", "user-1");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/internal\/resources\/owner$/);
+    expect(init.method).toBe("PUT");
+    expect(init.headers).toMatchObject({ authorization: "Bearer token" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      resourceType: "trip",
+      resourceId: "trip-1",
+      ownerUserId: "user-1",
+    });
+  });
+
+  it("clears a trip's owner", async () => {
+    await client.clearResourceOwner("trip-1");
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe("DELETE");
+    expect(JSON.parse(init.body as string)).toEqual({
+      resourceType: "trip",
+      resourceId: "trip-1",
+    });
+  });
+
+  it("throws when nexus-sharing refuses", async () => {
+    fetchMock.mockResolvedValue(new Response("nope", { status: 403 }));
+
+    await expect(client.setResourceOwner("trip-1", "user-1")).rejects.toThrow(
+      /nexus-sharing responded 403/,
+    );
+  });
+});

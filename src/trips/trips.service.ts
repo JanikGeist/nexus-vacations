@@ -159,9 +159,35 @@ export class TripsService {
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
-    return this.prisma.trip.create({
+    const trip = await this.prisma.trip.create({
       data: { name: dto.name, createdBy: ownerUserId },
     });
+
+    await this.registerOwnership(trip);
+
+    return trip;
+  }
+
+  /**
+   * Tells nexus-sharing who owns this trip.
+   *
+   * Membership lives entirely in nexus-sharing, and an owner holds no share —
+   * so without this the owner is not a member of their own trip and, since
+   * granting now requires an owner of record, cannot invite anyone to it
+   * either.
+   *
+   * Best-effort: an unregistered trip is repaired by re-running the backfill,
+   * whereas a trip create that fails because nexus-sharing was briefly down is
+   * simply lost.
+   */
+  private async registerOwnership(trip: Trip): Promise<void> {
+    try {
+      await this.sharing.setResourceOwner(trip.id, trip.createdBy);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to register ownership of trip ${trip.id}: ${String(err)}`,
+      );
+    }
   }
 
   /** Owned trips union trips nexus-sharing has granted this user access to. */
@@ -299,6 +325,17 @@ export class TripsService {
     }
 
     await this.prisma.trip.delete({ where: { id: trip.id } });
+
+    // Only once the trip is really gone: clearing first would leave a trip that
+    // survived a failed delete with no owner of record, unshareable by its
+    // owner. Separate try from the share revocation above.
+    try {
+      await this.sharing.clearResourceOwner(trip.id);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to clear ownership of trip ${trip.id}: ${String(err)}`,
+      );
+    }
 
     // Anyone with the trip open is now looking at something that no longer
     // exists; the frame is what sends them back to the list.
