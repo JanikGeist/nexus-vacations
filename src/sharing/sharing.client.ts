@@ -96,7 +96,10 @@ export class SharingClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (res.status === 403) return null;
+    // No share: nexus-sharing answers 404 since TKT-116 (403 before). Either
+    // way the caller isn't a member, which the trip service turns into its own
+    // answer; only anything else is a fault.
+    if (res.status === 403 || res.status === 404) return null;
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new Error(

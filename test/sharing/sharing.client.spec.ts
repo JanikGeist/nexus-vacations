@@ -1,4 +1,5 @@
 import type { DelegationTokenService } from "@janikgeist/nexus-authz";
+import type { Request } from "express";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient owner of record", () => {
@@ -48,5 +49,38 @@ describe("SharingClient owner of record", () => {
     await expect(client.setResourceOwner("trip-1", "user-1")).rejects.toThrow(
       /nexus-sharing responded 403/,
     );
+  });
+});
+
+describe("SharingClient.checkAccess", () => {
+  const tokens = {
+    authHeader: () => ({ authorization: "Bearer token" }),
+  } as unknown as DelegationTokenService;
+  const req = { headers: {} } as Request;
+  let fetchMock: jest.SpyInstance;
+
+  afterEach(() => fetchMock.mockRestore());
+
+  it.each([403, 404])(
+    "reads a %s as no share, not as a fault",
+    async (status) => {
+      fetchMock = jest
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response("{}", { status }));
+
+      await expect(
+        new SharingClient(tokens).checkAccess(req, "trip-1"),
+      ).resolves.toBeNull();
+    },
+  );
+
+  it("still throws on a server error", async () => {
+    fetchMock = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("boom", { status: 500 }));
+
+    await expect(
+      new SharingClient(tokens).checkAccess(req, "trip-1"),
+    ).rejects.toThrow(/nexus-sharing responded 500/);
   });
 });
