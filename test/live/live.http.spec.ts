@@ -128,13 +128,13 @@ describe("live channel over HTTP", () => {
       () =>
         bus.emit(TRIP, {
           type: "vote.changed",
-          actorUserId: "bob",
+          actorUserId: null,
           proposalId: "p1",
         }),
     );
 
     expect(stream.text).toContain(
-      `event: vote.changed\ndata: {"type":"vote.changed","actorUserId":"bob","proposalId":"p1"}`,
+      `event: vote.changed\ndata: {"type":"vote.changed","actorUserId":null,"proposalId":"p1"}`,
     );
   });
 

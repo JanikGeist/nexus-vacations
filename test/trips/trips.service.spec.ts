@@ -1654,9 +1654,9 @@ describe("TripsService", () => {
           },
           update: { proposalId: "proposal-2", username: "member" },
         });
-        // The pick must not ride along to every other viewer.
+        // Neither the pick nor the voter rides along to every other viewer.
         expect(published).toEqual([
-          { type: "runoff.vote.changed", actorUserId: "member-1" },
+          { type: "runoff.vote.changed", actorUserId: null },
         ]);
       });
 
@@ -1703,12 +1703,17 @@ describe("TripsService", () => {
           makeTrip({ status: "RUNOFF" }) as never,
         );
         sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+        const published: TripEvent[] = [];
+        live.subscribe("trip-1", (e) => published.push(e));
 
         await service.removeRunoffVote(member, req, "trip-1");
 
         expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
           where: { tripId: "trip-1", userId: "member-1" },
         });
+        expect(published).toEqual([
+          { type: "runoff.vote.changed", actorUserId: null },
+        ]);
       });
     });
 
@@ -1907,7 +1912,7 @@ describe("TripsService", () => {
       ]);
     });
 
-    it("publishes a vote change", async () => {
+    it("publishes a vote change without the voter (anonymous voting)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
       prisma.vote.upsert.mockResolvedValue({} as never);
@@ -1919,9 +1924,21 @@ describe("TripsService", () => {
       expect(published).toEqual([
         {
           type: "vote.changed",
-          actorUserId: "owner-1",
+          actorUserId: null,
           proposalId: "proposal-1",
         },
+      ]);
+    });
+
+    it("publishes a removed vote without the voter (anonymous voting)", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.vote.deleteMany.mockResolvedValue({ count: 1 });
+
+      await service.removeVote(owner, req, "trip-1", "proposal-1");
+
+      expect(published).toEqual([
+        { type: "vote.changed", actorUserId: null, proposalId: "proposal-1" },
       ]);
     });
 

@@ -659,7 +659,7 @@ export class TripsService {
 
     this.live.emit(trip.id, {
       type: "runoff.vote.changed",
-      actorUserId: identity.userId,
+      actorUserId: null,
     });
   }
 
@@ -680,7 +680,7 @@ export class TripsService {
 
     this.live.emit(trip.id, {
       type: "runoff.vote.changed",
-      actorUserId: identity.userId,
+      actorUserId: null,
     });
   }
 
@@ -793,7 +793,7 @@ export class TripsService {
 
     this.live.emit(trip.id, {
       type: "vote.changed",
-      actorUserId: identity.userId,
+      actorUserId: null,
       proposalId,
     });
   }
@@ -817,7 +817,7 @@ export class TripsService {
 
     this.live.emit(trip.id, {
       type: "vote.changed",
-      actorUserId: identity.userId,
+      actorUserId: null,
       proposalId,
     });
   }

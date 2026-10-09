@@ -2,7 +2,7 @@ import { TripEventBus, type TripEvent } from "../../src/live/trip-events";
 
 const EVENT: TripEvent = {
   type: "vote.changed",
-  actorUserId: "alice",
+  actorUserId: null,
   proposalId: "p1",
 };
 
