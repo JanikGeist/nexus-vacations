@@ -12,7 +12,10 @@ import type { PresenceMember } from "./presence.registry";
  * body per subscriber.
  *
  * `actorUserId` is null for events no member triggered (a link unfurl
- * finishing, a presence sweep).
+ * finishing, a presence sweep), and always null for votes: every member gets
+ * every event, so a voter id would tell them who voted on what, which
+ * anonymous voting promises they can't see (TKT-121). The read endpoints decide
+ * per viewer whether `voters` are shown.
  */
 export type TripEvent =
   | { type: "presence"; actorUserId: null; members: PresenceMember[] }
@@ -35,7 +38,7 @@ export type TripEvent =
     }
   | { type: "proposal.created"; actorUserId: string; proposalId: string }
   | { type: "proposal.deleted"; actorUserId: string; proposalId: string }
-  | { type: "vote.changed"; actorUserId: string; proposalId: string }
+  | { type: "vote.changed"; actorUserId: null; proposalId: string }
   | {
       type: "comment.added";
       actorUserId: string;
@@ -65,7 +68,7 @@ export type TripEvent =
    * Deliberately carries no proposalId: every viewer receives it, and the
    * tally stays hidden from members until the lock.
    */
-  | { type: "runoff.vote.changed"; actorUserId: string }
+  | { type: "runoff.vote.changed"; actorUserId: null }
   | { type: "trip.deleted"; actorUserId: string }
   | { type: "access.changed"; actorUserId: string };
 

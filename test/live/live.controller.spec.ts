@@ -132,12 +132,12 @@ describe("LiveController", () => {
 
       bus.emit(TRIP, {
         type: "vote.changed",
-        actorUserId: "bob",
+        actorUserId: null,
         proposalId: "p1",
       });
 
       expect(framesOfType(frames, "vote.changed")).toEqual([
-        { type: "vote.changed", actorUserId: "bob", proposalId: "p1" },
+        { type: "vote.changed", actorUserId: null, proposalId: "p1" },
       ]);
     });
 
