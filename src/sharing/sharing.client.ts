@@ -182,7 +182,7 @@ export class SharingClient {
     url.searchParams.set("resourceId", tripId);
 
     const res = await fetch(url, {
-      headers: { authorization: `Bearer ${this.tokens.sign()}` },
+      headers: { authorization: `Bearer ${this.tokens.sign("nexus-sharing")}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -247,11 +247,12 @@ export class SharingClient {
    * nexus-sharing hiccuped is a trip lost.
    */
   async setResourceOwner(tripId: string, ownerUserId: string): Promise<void> {
-    await this.ownerRequest("PUT", {
-      resourceType: "trip",
-      resourceId: tripId,
+    // The owner is the token's `sub`; nexus-sharing never reads it from the body.
+    await this.ownerRequest(
+      "PUT",
+      { resourceType: "trip", resourceId: tripId },
       ownerUserId,
-    });
+    );
   }
 
   async clearResourceOwner(tripId: string): Promise<void> {
@@ -264,12 +265,13 @@ export class SharingClient {
   private async ownerRequest(
     method: "PUT" | "DELETE",
     body: Record<string, string>,
+    ownerUserId?: string,
   ): Promise<void> {
     const res = await fetch(`${SHARING_URL}/internal/resources/owner`, {
       method,
       headers: {
         "content-type": "application/json",
-        ...this.tokens.authHeader(),
+        ...this.tokens.authHeader("nexus-sharing", { userId: ownerUserId }),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

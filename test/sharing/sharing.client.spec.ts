@@ -3,9 +3,8 @@ import type { Request } from "express";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient owner of record", () => {
-  const tokens = {
-    authHeader: () => ({ authorization: "Bearer token" }),
-  } as unknown as DelegationTokenService;
+  const authHeader = jest.fn(() => ({ authorization: "Bearer token" }));
+  const tokens = { authHeader } as unknown as DelegationTokenService;
   let client: SharingClient;
   let fetchMock: jest.SpyInstance;
 
@@ -28,7 +27,9 @@ describe("SharingClient owner of record", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       resourceType: "trip",
       resourceId: "trip-1",
-      ownerUserId: "user-1",
+    });
+    expect(authHeader).toHaveBeenCalledWith("nexus-sharing", {
+      userId: "user-1",
     });
   });
 

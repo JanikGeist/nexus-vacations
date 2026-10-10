@@ -54,7 +54,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}`, {
-        headers: { authorization: `Bearer ${this.tokens.sign()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign("nexus-files")}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
@@ -95,7 +95,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}/stream`, {
-        headers: { authorization: `Bearer ${this.tokens.sign()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign("nexus-files")}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
