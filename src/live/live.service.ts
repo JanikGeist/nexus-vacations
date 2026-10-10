@@ -47,6 +47,8 @@ export class LiveService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // Before Nest closes the HTTP server, which waits for every open response.
+    this.presence.closeAll();
   }
 
   join(

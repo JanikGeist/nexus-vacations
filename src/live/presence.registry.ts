@@ -107,6 +107,17 @@ export class PresenceRegistry {
     return "changed";
   }
 
+  /**
+   * Ends every open stream. Runs on shutdown: an open SSE response would keep
+   * the HTTP server from closing until Docker's SIGKILL, and the clients just
+   * reconnect to the next instance. Collected first, because `close` calls back
+   * into `leave`.
+   */
+  closeAll(): void {
+    const all = [...this.trips.values()].flatMap((c) => [...c.values()]);
+    for (const connection of all) connection.close();
+  }
+
   /** Idempotent: eviction and the socket's own close handler both call this. */
   leave(tripId: string, connectionId: string): boolean {
     const connections = this.trips.get(tripId);
