@@ -85,3 +85,38 @@ describe("SharingClient.checkAccess", () => {
     ).rejects.toThrow(/nexus-sharing responded 500/);
   });
 });
+
+describe("SharingClient user-scoped calls", () => {
+  const tokens = {} as unknown as DelegationTokenService;
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ items: [], nextCursor: null }), {
+        status: 200,
+      }),
+    );
+  });
+
+  afterEach(() => fetchMock.mockRestore());
+
+  it("relays the caller's access token, which nexus-sharing verifies", async () => {
+    const req = {
+      headers: {
+        "x-auth-request-access-token": "caller-token",
+        "x-auth-request-user": "user-1",
+        "x-auth-request-groups": "role:ROLE_ADMIN",
+      },
+    } as unknown as Request;
+
+    await new SharingClient(tokens).listGrantedTripIds(req);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toMatchObject({
+      "x-auth-request-access-token": "caller-token",
+      "x-auth-request-user": "user-1",
+    });
+    // Roles are never relayed; nexus-sharing reads them from the token.
+    expect(init.headers).not.toHaveProperty("x-auth-request-groups");
+  });
+});

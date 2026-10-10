@@ -1,6 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { Request } from "express";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import {
+  ACCESS_TOKEN_HEADER,
+  DelegationTokenService,
+} from "@janikgeist/nexus-authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
@@ -63,10 +66,9 @@ interface GrantedSharesPage {
 /**
  * Client for nexus-sharing, the sole source of trip membership beyond the trip's
  * creator. User-scoped calls (checkAccess, listGrantedTripIds, getShare,
- * revokeShare) relay the X-Auth-Request-* headers Traefik already validated
- * for the inbound request one hop further over the internal nexus-net — the
- * same trust model every internal service-to-service call in this stack uses
- * — rather than spoofing an identity of its own. listMembers is different: it
+ * revokeShare) relay the caller's Keycloak access token (X-Auth-Request-Access-Token)
+ * and identity headers one hop further, so nexus-sharing verifies the same user
+ * itself (TKT-126) rather than trusting an identity this service could make up. listMembers is different: it
  * calls a DelegationGuard-protected internal route with its own signed
  * service token instead, because it needs to work regardless of which trip
  * member triggered the call (e.g. notification fan-out from a non-owner's
@@ -292,6 +294,9 @@ export class SharingClient {
     };
 
     const headers: Record<string, string> = {};
+    // nexus-sharing verifies the token; without it the call gets a 401.
+    const token = pick(ACCESS_TOKEN_HEADER);
+    if (token) headers[ACCESS_TOKEN_HEADER] = token;
     const user = pick("x-auth-request-user");
     const email = pick("x-auth-request-email");
     const username = pick("x-auth-request-preferred-username");
