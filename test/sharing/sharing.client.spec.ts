@@ -126,3 +126,54 @@ describe("SharingClient user-scoped calls", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("SharingClient: whose authority each call carries", () => {
+  const tokens = fakeServiceTokens();
+  const req = {
+    headers: { "x-auth-request-access-token": "caller-token" },
+  } as unknown as Request;
+  const TRIP = "trip-1";
+  const SHARE = "share-1";
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    // A body every call can read; what matters here is the first request's headers.
+    fetchMock = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({ items: [], nextCursor: null, permissions: {} }),
+            { status: 200 },
+          ),
+      );
+  });
+
+  afterEach(() => fetchMock.mockRestore());
+
+  const sentHeaders = (): HeadersInit | undefined =>
+    (fetchMock.mock.calls[0] as [string, RequestInit])[1].headers;
+
+  it.each<[string, (c: SharingClient) => Promise<unknown>]>([
+    ["checkAccess", (c) => c.checkAccess(req, TRIP)],
+    ["listGrantedTripIds", (c) => c.listGrantedTripIds(req)],
+    ["listMembersAsUser", (c) => c.listMembersAsUser(req, TRIP)],
+    ["getShare", (c) => c.getShare(req, SHARE)],
+    ["revokeShare", (c) => c.revokeShare(req, SHARE)],
+  ])("%s acts as the caller (their token, exchanged)", async (_name, call) => {
+    await call(new SharingClient(tokens)).catch(() => undefined);
+
+    expect(fetchMock).toHaveBeenCalled();
+    expect(tokens.audienceOf(sentHeaders())).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(sentHeaders())).toBe("caller-token");
+  });
+
+  it("listMembersAsService uses this service's own token", async () => {
+    await new SharingClient(tokens)
+      .listMembersAsService(TRIP)
+      .catch(() => undefined);
+
+    expect(tokens.audienceOf(sentHeaders())).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(sentHeaders())).toBeUndefined();
+  });
+});
