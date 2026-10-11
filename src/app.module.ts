@@ -15,7 +15,10 @@ import { HealthController } from "./health/health.controller";
 @Module({
   imports: [
     PrismaModule,
-    AuthzModule.forRoot({ serviceName: "nexus-vacations" }),
+    AuthzModule.forRoot({
+      serviceName: "nexus-vacations",
+      callsServices: true,
+    }),
     MessagingModule.forRoot({
       serviceName: "vacations",
       outbox: {

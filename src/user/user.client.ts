@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@janikgeist/nexus-authz";
 
 const USER_URL = process.env["USER_URL"] ?? "http://nexus-user";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
@@ -15,7 +15,7 @@ interface InternalUser {
 
 /**
  * Resolves a Keycloak sub to a display name via nexus-user's internal,
- * DelegationGuard-protected lookup.
+ * ServiceTokenGuard-protected lookup.
  *
  * Only needed for the trip's owner: everyone else on a trip is there because
  * of a nexus-sharing Share, which already carries the grantee's username.
@@ -26,13 +26,13 @@ interface InternalUser {
 export class UserClient {
   private readonly logger = new Logger(UserClient.name);
 
-  constructor(private readonly tokens: DelegationTokenService) {}
+  constructor(private readonly tokens: ServiceTokenClient) {}
 
   /** Returns null rather than throwing: a missing name must not fail a roster. */
   async findUsername(sub: string): Promise<string | null> {
     try {
       const res = await fetch(`${USER_URL}/internal/users/${sub}`, {
-        headers: { authorization: `Bearer ${this.tokens.sign("nexus-user")}` },
+        headers: { ...(await this.tokens.authHeader("nexus-user")) },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {

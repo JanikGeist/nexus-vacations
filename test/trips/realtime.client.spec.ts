@@ -1,17 +1,7 @@
-import {
-  DelegationTokenService,
-  resolveAuthzOptions,
-} from "@janikgeist/nexus-authz";
+import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
 import { RealtimeClient } from "../../src/realtime/realtime.client";
 
-/** The JWT payload; signing and verifying are nexus-authz's concern. */
-function decodePayload(token: string): Record<string, unknown> {
-  const part = token.split(".")[1] ?? "";
-  return JSON.parse(Buffer.from(part, "base64url").toString()) as Record<
-    string,
-    unknown
-  >;
-}
+const tokens = fakeServiceTokens();
 
 function mockFetchOnce(
   body: unknown,
@@ -30,11 +20,7 @@ describe("RealtimeClient", () => {
 
   beforeEach(() => {
     global.fetch = jest.fn();
-    client = new RealtimeClient(
-      new DelegationTokenService(
-        resolveAuthzOptions({ serviceName: "nexus-vacations" }),
-      ),
-    );
+    client = new RealtimeClient(tokens);
   });
 
   afterEach(() => {
@@ -64,10 +50,11 @@ describe("RealtimeClient", () => {
         sourceType: "trip",
         sourceId: "trip-1",
         title: "Sardinia",
+        createdBy: "owner-1",
       });
     });
 
-    it("signs a delegation token naming this service", async () => {
+    it("sends this service's own token for nexus-realtime", async () => {
       mockFetchOnce({ id: "room-1", title: null });
 
       await client.openRoom({
@@ -81,14 +68,9 @@ describe("RealtimeClient", () => {
         string,
         RequestInit,
       ];
-      const headers = init.headers as Record<string, string>;
-      const token = (headers["authorization"] ?? "").replace("Bearer ", "");
-      const payload = decodePayload(token);
-
-      expect(payload.caller).toBe("nexus-vacations");
-      expect(payload.aud).toBe("nexus-realtime");
-      // The creator travels as the token's sub, not in the body.
-      expect(payload.sub).toBe("owner-1");
+      expect(tokens.audienceOf(init.headers)).toBe("nexus-realtime");
+      // The trip's owner is named in the body, from the trip record (TKT-125).
+      expect(tokens.userTokenOf(init.headers)).toBeUndefined();
     });
 
     it("throws with the response text truncated", async () => {
