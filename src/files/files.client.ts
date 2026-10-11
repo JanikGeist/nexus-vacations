@@ -36,7 +36,7 @@ export interface FileStream {
  * cannot fetch it themselves.
  *
  * nexus-vacations must appear in nexus-files' ALLOWED_CALLERS; when it does
- * not, the delegation token is rejected and every call here fails.
+ * not, its service token is refused and every call here fails.
  */
 @Injectable()
 export class FilesClient {
