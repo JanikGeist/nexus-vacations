@@ -122,11 +122,22 @@ either a made-up model or a paid schedule feed, and neither belongs here (see
 
 No network call, account, API key, or quota is involved in any of the above —
 the airport and country datasets are generated once at development time
-(`npm run build:airports`, `npm run build:countries`; see `scripts/`) from
-[OurAirports](https://ourairports.com/data/) (public domain) and
-[Natural Earth](https://www.naturalearthdata.com/) via the `world-atlas` /
-`world-countries` / `airport-data-js` npm packages, then committed to
-`src/destinations/*.generated.json` and loaded once at boot.
+(`npm run build:airports`, `npm run build:countries`; see `scripts/`), then
+committed to `src/destinations/*.generated.json` and loaded once at boot.
+They are third-party data, not covered by this repo's Apache-2.0 license
+(details in [NOTICE](NOTICE)):
+
+- `countries.generated.json`: country codes and names from
+  [world-countries](https://github.com/mledoze/countries) (ODbL 1.0), boundaries
+  from [Natural Earth](https://www.naturalearthdata.com/) (public domain) via
+  [world-atlas](https://github.com/topojson/world-atlas). The file is a derivative
+  database and stays under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- `airports.generated.json`: from
+  [airport-data-js](https://github.com/aashishvanand/airport-data-js)
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), a mirror of
+  [OurAirports](https://ourairports.com/data/) (public domain).
+
+The trip page credits both sources under the proposals.
 
 ## Place search
 
