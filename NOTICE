@@ -1,0 +1,33 @@
+nexus-vacations
+Copyright 2026 Janik Geist
+
+This product is part of Nexus of Constructs (https://nexusofconstructs.de)
+and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+-------------------------------------------------------------------------------
+Third-party data
+-------------------------------------------------------------------------------
+
+The destination datasets in src/destinations/ are generated at development
+time by scripts/build-countries.ts and scripts/build-airports.ts and are not
+covered by the Apache License:
+
+src/destinations/countries.generated.json
+  Country codes and names from world-countries by Mohammed Le Doze
+  (https://github.com/mledoze/countries), made available under the
+  Open Database License (ODbL) v1.0: https://opendatacommons.org/licenses/odbl/1-0/
+  Country boundaries from Natural Earth (https://www.naturalearthdata.com/,
+  public domain), via world-atlas by Mike Bostock
+  (https://github.com/topojson/world-atlas, ISC License).
+  Changes: coordinates rounded to four decimals, joined to the ISO 3166-1
+  alpha-2 codes and names. This file is a Derivative Database under the
+  ODbL and is made available under the ODbL v1.0.
+
+src/destinations/airports.generated.json
+  Airport data from airport-data-js by Aashish Vivekanand
+  (https://github.com/aashishvanand/airport-data-js), licensed under
+  Creative Commons Attribution 4.0 International (CC BY 4.0):
+  https://creativecommons.org/licenses/by/4.0/
+  It mirrors OurAirports (https://ourairports.com/data/, public domain).
+  Changes: reduced to airports with an IATA code and scheduled service,
+  and to the fields iata, name, country, type, lat and lng.
