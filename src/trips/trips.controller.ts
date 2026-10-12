@@ -68,18 +68,17 @@ export class TripsController {
     return this.trips.list(identity.userId, req);
   }
 
-  // Declared ahead of GET /:tripId even though the latter's :tripId param is
-  // UUID-constrained and "countries" could never match it anyway — kept for
-  // the same reason the file-level comment gives for the UUID constraint:
-  // literal routes reading unambiguously above parameterised ones.
+  // Must stay ahead of GET /:tripId: Express 5 (NestJS 11) takes no inline
+  // UUID pattern on :tripId any more, so the first registered match wins and
+  // "countries" would otherwise be taken for a trip id (app.e2e covers it).
   @Get("countries")
   listCountries() {
     return this.destinations.listSelectableCountries();
   }
 
   // Type-ahead place search for the map's search box, proxied to an external
-  // geocoder (see src/geocoding/). Declared with the other literal routes for
-  // the same readability reason given above. The class-level guard is also what
+  // geocoder (see src/geocoding/). Ahead of GET /:tripId for the same reason
+  // as /countries. The class-level guard is also what
   // keeps this from being an open geocoder relay for the internet.
   @Get("places")
   searchPlaces(@Query() dto: SearchPlacesDto) {

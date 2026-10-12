@@ -6,6 +6,7 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { SharingClient } from "../src/sharing/sharing.client";
+import { GeocodingClient } from "../src/geocoding/geocoding.client";
 import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
 import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
@@ -29,6 +30,7 @@ describe("HTTP pipeline (e2e)", () => {
   let app: INestApplication;
   const prisma = mockDeep<PrismaService>();
   const sharing = mockDeep<SharingClient>();
+  const geocoding = mockDeep<GeocodingClient>();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -36,6 +38,8 @@ describe("HTTP pipeline (e2e)", () => {
       .useValue(prisma)
       .overrideProvider(SharingClient)
       .useValue(sharing)
+      .overrideProvider(GeocodingClient)
+      .useValue(geocoding)
       .overrideProvider(OIDC_CONFIG)
       .useValue(oidc.config)
       .compile();
@@ -89,6 +93,64 @@ describe("HTTP pipeline (e2e)", () => {
       .expect(404)
       .expect("Content-Type", /^application\/problem\+json/);
     expect(res.body).toMatchObject({ status: 404, title: "Not Found" });
+  });
+
+  describe("routing without inline route patterns (Express 5, TKT-133)", () => {
+    const T = "22222222-2222-4222-8222-222222222222";
+    const P = "33333333-3333-4333-8333-333333333333";
+    const C = "44444444-4444-4444-8444-444444444444";
+
+    // Literal routes beside the root GET /:tripId: they only work while they
+    // are registered first (the inline UUID pattern used to keep them apart).
+    it("serves GET /countries, not the :tripId route", async () => {
+      const res = await request(app.getHttpServer())
+        .get("/countries")
+        .set(IDENTITY)
+        .expect(200);
+      expect(Array.isArray(res.body)).toBe(true);
+    });
+
+    it("serves GET /places, not the :tripId route", async () => {
+      geocoding.search.mockResolvedValue([]);
+      await request(app.getHttpServer())
+        .get("/places?q=Rome")
+        .set(IDENTITY)
+        .expect(200, []);
+      expect(geocoding.search).toHaveBeenCalledWith("Rome", undefined);
+    });
+
+    it.each([
+      ["tripId", "get", "/not-a-uuid"],
+      ["proposalId", "delete", `/${T}/proposals/not-a-uuid`],
+      ["commentId", "delete", `/${T}/proposals/${P}/comments/not-a-uuid`],
+      [
+        "attachmentId",
+        "get",
+        `/${T}/proposals/${P}/comments/${C}/attachments/not-a-uuid/content`,
+      ],
+      [
+        "linkId",
+        "get",
+        `/${T}/proposals/${P}/comments/${C}/links/not-a-uuid/image`,
+      ],
+      ["shareId", "delete", `/${T}/access/not-a-uuid`],
+    ])(
+      "answers a malformed %s with a 404 before any lookup",
+      async (_param, method, path) => {
+        prisma.trip.findUnique.mockClear();
+        prisma.trip.findFirst.mockClear();
+        sharing.checkAccess.mockClear();
+        const res = await request(app.getHttpServer())
+          [method as "get"](path)
+          .set(IDENTITY)
+          .expect(404)
+          .expect("Content-Type", /^application\/problem\+json/);
+        expect(res.body).toMatchObject({ status: 404, title: "Not Found" });
+        expect(prisma.trip.findUnique).not.toHaveBeenCalled();
+        expect(prisma.trip.findFirst).not.toHaveBeenCalled();
+        expect(sharing.checkAccess).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("POST /:tripId/chat", () => {
