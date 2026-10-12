@@ -4,6 +4,13 @@ Collaborative vacation planning for the Nexus platform. Trip members propose
 candidate locations by picking map coordinates, vote thumbs up/down per
 proposal, and the trip creator locks in a winning proposal when the group is
 done deciding.
+NestJS + Prisma (MySQL), served behind Traefik at `/api/vacations`.
+
+Part of [Nexus of Constructs](https://nexusofconstructs.de), a set of
+independent services behind one sign-in. Infrastructure (Traefik, Keycloak,
+MySQL, RabbitMQ, networks) comes from
+[nexus-infra](https://github.com/JanikGeist/nexus-infra), the shared libraries
+from [nexus-packages](https://github.com/JanikGeist/nexus-packages).
 
 ## Membership comes entirely from nexus-sharing
 
@@ -39,14 +46,14 @@ Pushed through nexus-notifications (`src/notifications/`), fire-and-forget —
 a down/slow nexus-notifications or nexus-sharing never blocks or fails the
 action that triggered a notification:
 
-| Event | Recipients |
-|---|---|
-| New proposal | Every trip member and the owner, except the proposer |
-| New comment | The proposal's author only (not the whole trip — deliberately narrower, to avoid a comment thread paging everyone) |
-| Trip locked / unlocked | Every trip member (the owner is always the actor here) |
-| Access revoked | The removed member |
-| Vote cast | **None** — too frequent for a lightweight thumbs up/down |
-| Invitation (share created) | **None** — that happens entirely on nexus-sharing, outside this service's view |
+| Event                      | Recipients                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| New proposal               | Every trip member and the owner, except the proposer                                                               |
+| New comment                | The proposal's author only (not the whole trip — deliberately narrower, to avoid a comment thread paging everyone) |
+| Trip locked / unlocked     | Every trip member (the owner is always the actor here)                                                             |
+| Access revoked             | The removed member                                                                                                 |
+| Vote cast                  | **None** — too frequent for a lightweight thumbs up/down                                                           |
+| Invitation (share created) | **None** — that happens entirely on nexus-sharing, outside this service's view                                     |
 
 ## Trip settings (owner-configurable)
 
@@ -155,10 +162,16 @@ Photon payload, which is what makes `GEOCODER_URL` enough to swap providers or
 point at a self-hosted Photon:
 
 ```json
-{ "id": "R5400890", "name": "Lisbon", "context": "Portugal",
-  "lat": 38.7078, "lng": -9.1366,
+{
+  "id": "R5400890",
+  "name": "Lisbon",
+  "context": "Portugal",
+  "lat": 38.7078,
+  "lng": -9.1366,
   "bbox": [-9.2298, 38.6914, -9.0863, 38.7968],
-  "countryCode": "PT", "kind": "city" }
+  "countryCode": "PT",
+  "kind": "city"
+}
 ```
 
 `bbox` is `[minLng, minLat, maxLng, maxLat]` — the same order as
@@ -183,7 +196,7 @@ typed by three people reaches the geocoder once. Empty results are cached, since
 constantly; failures never are.
 
 When the geocoder is unreachable the endpoint returns **503**, not an empty
-list. This is the one place the service deliberately does *not* degrade
+list. This is the one place the service deliberately does _not_ degrade
 quietly: `200 []` would assert "there is no such place" when the truth is
 "search is down", and those need different reactions from the user. Nothing
 else is affected — the map, existing proposals, and the whole proposal flow
@@ -231,10 +244,10 @@ and the two halves of the flow are deliberately asymmetric:
   service serving someone's private file to a whole trip. Non-images are
   refused for the same reason the thread only ever renders `<img>`.
 - **Reading** has to go through this service. nexus-files scopes a file to
-  its owner, so every member *except* the one who posted the image is
+  its owner, so every member _except_ the one who posted the image is
   refused there — a nexus-plants-style `photoUrl` would 403 for exactly the
   people the photo was posted for. `GET
-  /:id/proposals/:proposalId/comments/:commentId/attachments/:attachmentId/content`
+/:id/proposals/:proposalId/comments/:commentId/attachments/:attachmentId/content`
   re-authorises against trip membership and proxies
   `GET /internal/files/:id/stream`. It is what `attachments[].url` points at;
   the nexus-files id is never sent to the browser, since nobody but the
@@ -287,7 +300,7 @@ other service are reachable by name, so that module refuses non-http(s)
 schemes, non-web ports and URLs carrying credentials, and:
 
 - **IPv4** is a denylist — loopback, RFC1918, link-local (including the cloud
-  metadata address), CGNAT, multicast and reserved — applied to *every* address
+  metadata address), CGNAT, multicast and reserved — applied to _every_ address
   a name resolves to, not just the first.
 - **IPv6 is an allowlist**, `2000::/3` global unicast, and that asymmetry is
   deliberate. Matching IPv6 by text does not work: the URL parser re-serialises
@@ -325,7 +338,7 @@ privately the second would get through. Closing that means dialling the vetted
 IP and passing the hostname for SNI. The port allowlist is what bounds the
 damage today.
 
-Only the *URL* of the preview image is stored, never the bytes. The image is
+Only the _URL_ of the preview image is stored, never the bytes. The image is
 proxied through `GET
 /:id/proposals/:proposalId/comments/:commentId/links/:linkId/image`, which
 re-authorises trip membership exactly as the attachment route does and is what
@@ -343,7 +356,7 @@ card whose image has died pays for the re-resolve each time — `Cache-Control`
 only ever covers one browser re-reading its own copy.
 
 Tunable via the `LINK_PREVIEW_*` settings in `.env.example`. `LINK_PREVIEW_ENABLED=false`
-is a real kill switch: it stops new unfurls *and* the image proxy, so no
+is a real kill switch: it stops new unfurls _and_ the image proxy, so no
 already-stored card keeps making outbound requests. Every numeric setting must
 be a positive integer — the service refuses to start otherwise, since a value
 like `5mb` parses to `NaN` and would silently remove a cap rather than fail.
@@ -353,10 +366,10 @@ like `5mb` parses to `NaN` and would silently remove a cap rather than fail.
 A trip is planned by several people at once, so the page does not have to be
 reloaded to find out what changed. Two routes carry it:
 
-| Route | Direction | Purpose |
-| --- | --- | --- |
-| `GET /:tripId/events` | server → client | Server-sent events: presence snapshots and every mutation any member makes |
-| `POST /:tripId/presence` | client → server | Heartbeat, and what this viewer currently has open |
+| Route                    | Direction       | Purpose                                                                    |
+| ------------------------ | --------------- | -------------------------------------------------------------------------- |
+| `GET /:tripId/events`    | server → client | Server-sent events: presence snapshots and every mutation any member makes |
+| `POST /:tripId/presence` | client → server | Heartbeat, and what this viewer currently has open                         |
 
 SSE rather than a WebSocket: the traffic is one-directional, and a plain `GET`
 passes the existing Traefik + oauth2-proxy cookie gate with no upgrade handling
@@ -415,20 +428,55 @@ See `/docs` (Swagger) once running, or `src/trips/trips.controller.ts`.
 Traefik strips the `/api/vacations` prefix before requests reach this
 service (see `nexus-infra/traefik/dynamic/routers.yml`).
 
-## Local development
+## Run locally
+
+Start [nexus-infra](https://github.com/JanikGeist/nexus-infra) first (see its
+README): it creates the Docker networks, MySQL with this service's database,
+RabbitMQ and Keycloak. Then:
 
 ```bash
-cp .env.example .env
-npm install
-npm run prisma:generate
-npm run start:dev
+cp .env.example .env    # passwords from the nexus-infra .env
+make -C ../nexus-infra keycloak-service-secret SERVICE=nexus-vacations   # → OIDC_CLIENT_SECRET in .env
+docker compose build    # needs ~/.npm-token, see below
+docker compose run --rm --no-deps nexus-vacations npx prisma migrate deploy   # the container doesn't migrate on start
+docker compose up -d
+curl http://nexus.localhost/api/vacations/health
 ```
 
-Requires a running `nexus-sharing` (for authorization) and the shared
-`nexus-infra` MySQL instance — run both from `nexus-infra`'s
-`docker compose up -d`.
+The `@janikgeist/*` packages are installed from GitHub Packages, which needs a
+token even for reading: a classic personal access token with only
+`read:packages`, in `~/.npm-token` for the Docker build and in
+`NODE_AUTH_TOKEN` for `npm ci`.
 
-**Deployment note:** this service needs its Keycloak client secret in
+## Tests
+
+```bash
+npm ci
+npm run lint:check && npm run typecheck && npm run format:check && npm test
+```
+
+The same checks run in CI on every pull request. The tests need no database or
+broker.
+
+`npm run build:destination-data` regenerates the country and airport datasets
+(see [Destination info](#destination-info-distance-nearest-airport-and-a-flight-search-link)).
+
+## Configuration
+
+Every variable is described in `.env.example`. The main ones:
+
+| Variable                                               | Purpose                                                                                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                         | MySQL connection string for the `nexus_vacations` schema                                                   |
+| `OIDC_ISSUER`, `OIDC_JWKS_URL`                         | Verify the user's Keycloak access token                                                                    |
+| `OIDC_CLIENT_SECRET`                                   | This service's Keycloak client, for its calls to nexus-sharing, nexus-files, nexus-user and nexus-realtime |
+| `SHARING_URL`, `FILES_URL`, `USER_URL`, `REALTIME_URL` | The other services in the Docker network                                                                   |
+| `AMQP_URL`                                             | RabbitMQ connection as broker user `vacations`                                                             |
+| `GEOCODER_URL`                                         | Place search backend (default Photon's public instance)                                                    |
+| `FLIGHT_SEARCH_URL_TEMPLATE`                           | The "Check flights" link (default Skyscanner)                                                              |
+| `LINK_PREVIEW_ENABLED`                                 | Link previews in comments (`false` turns them off)                                                         |
+
+This service needs its Keycloak client secret in
 `OIDC_CLIENT_SECRET` (nexus-infra `make keycloak-services`), Keycloak must let
 it call and exchange tokens for nexus-sharing (the same script), and
 nexus-sharing's `ALLOWED_CALLERS` must include `nexus-vacations` — otherwise `GET /:id/access` and every
@@ -436,6 +484,13 @@ notification fan-out will fail (logged, not thrown — see the notifications
 table above).
 
 nexus-files' `ALLOWED_CALLERS` must include `nexus-vacations` too. Comment
-photos are the one feature that does *not* degrade quietly when that is
+photos are the one feature that does _not_ degrade quietly when that is
 missing: attaching an image fails outright rather than posting a comment whose
 photo can never be shown.
+
+## License
+
+[Apache License 2.0](LICENSE), see also [NOTICE](NOTICE). Provided as is,
+without support. Contributions are not accepted
+([CONTRIBUTING.md](CONTRIBUTING.md)); security issues go through
+[SECURITY.md](SECURITY.md).
