@@ -9,6 +9,12 @@ import {
 import { type Identity } from "@janikgeist/nexus-authz";
 import type { Request } from "express";
 import type { Prisma, RunoffVote, Trip } from "@prisma/client";
+import {
+  type Page,
+  type PageQueryDto,
+  pageArgs,
+  toPage,
+} from "../common/page.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeClient } from "../realtime/realtime.client";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
@@ -254,12 +260,18 @@ export class TripsService {
   }
 
   /** Owned trips union trips nexus-sharing has granted this user access to. */
-  async list(userId: string, req: Request): Promise<TripListItem[]> {
+  async list(
+    userId: string,
+    req: Request,
+    query: PageQueryDto,
+  ): Promise<Page<TripListItem>> {
     const grantedIds = await this.sharing.listGrantedTripIds(req);
-    const trips = await this.prisma.trip.findMany({
+    const rows = await this.prisma.trip.findMany({
       where: { OR: [{ createdBy: userId }, { id: { in: grantedIds } }] },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...pageArgs(query),
     });
+    const { items: trips, nextCursor } = toPage(rows, query, (t) => t);
 
     // A decided trip should say what was decided, not just that it was. The
     // winning proposal is resolved here rather than by the client, which would
@@ -277,12 +289,15 @@ export class TripsService {
       : [];
     const byId = new Map(winners.map((p) => [p.id, p]));
 
-    return trips.map((trip) => ({
-      ...trip,
-      lockedProposal: trip.lockedProposalId
-        ? (byId.get(trip.lockedProposalId) ?? null)
-        : null,
-    }));
+    return {
+      items: trips.map((trip) => ({
+        ...trip,
+        lockedProposal: trip.lockedProposalId
+          ? (byId.get(trip.lockedProposalId) ?? null)
+          : null,
+      })),
+      nextCursor,
+    };
   }
 
   /**
