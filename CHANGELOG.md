@@ -28,6 +28,7 @@ All notable changes to this project are documented here. The format is based on
 ### Security
 
 - Every user request is authenticated by verifying the Keycloak access token Traefik passes on (`X-Auth-Request-Access-Token`) against the realm's keys, instead of trusting the forwarded headers
+- Link previews connect to exactly the address that passed the public-address check, so a host can't switch to an internal address between the check and the request (DNS rebinding)
 
 ## [1.6.1] - 2026-10-09
 
