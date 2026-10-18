@@ -1,0 +1,137 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Published under the Apache License 2.0, with NOTICE, SECURITY.md, CONTRIBUTING.md, a README and this changelog
+
+### Changed
+
+- **Breaking:** the trip list is a `{ items, nextCursor }` page (default 50, at most 200)
+- Calls to nexus-sharing on a user's behalf use a token exchanged for that user (RFC 8693); its own calls use a Keycloak service-account token instead of a shared HMAC secret
+- NestJS 11 on Express 5
+- The container runs as a non-root user with tini, a healthcheck and no capabilities; migrations run once as a one-off container, not on start
+- Joins `nexus-edge` and its own backend network instead of the flat `nexus-net`
+- CI runs the shared workflows from nexus-packages, with a blocking dependency audit
+
+### Fixed
+
+- Open live streams end on shutdown
+- Malformed ids are a 404 on every route
+- The README named the airport data public domain; it is CC BY 4.0, and the country data stays under the ODbL (see NOTICE)
+
+### Security
+
+- Every user request is authenticated by verifying the Keycloak access token Traefik passes on (`X-Auth-Request-Access-Token`) against the realm's keys, instead of trusting the forwarded headers
+
+## [1.6.1] - 2026-10-09
+
+### Fixed
+
+- Keep voters out of live vote events
+- Read nexus-sharing's 404 for a missing share as 'not a member'
+
+## [1.6.0] - 2026-10-08
+
+### Added
+
+- Give every trip a chat room
+
+### Fixed
+
+- Declare trip ownership to nexus-sharing
+
+## [1.5.0] - 2026-10-08
+
+### Added
+
+- RFC 9457 Problem Details for every error
+
+### Changed
+
+- Lint, format and tsconfig from the shared preset
+
+## [1.4.0] - 2026-10-06
+
+### Added
+
+- Trips, a trip and its members as MCP tools
+
+## [1.3.0] - 2026-10-01
+
+### Added
+
+- Send trip notifications through the RabbitMQ outbox
+- Remove comment attachments of deleted files
+- Clean up a deleted user's data on user.user.deleted
+
+## [1.2.3] - 2026-09-29
+
+### Changed
+
+- Use @janikgeist/nexus-authz
+
+## [1.2.2] - 2026-09-27
+
+### Added
+
+- Break a stalemate with a trip runoff
+
+## [1.2.1] - 2026-08-23
+
+No user-facing changes recorded.
+
+## [1.2.0] - 2026-08-23
+
+### Added
+
+- Live presence and push updates for trips
+- Ping a spot on the map
+- Fix the live HTTP spec racing its own cleanup
+
+## [1.1.2] - 2026-08-23
+
+### Added
+
+- Unfurl links in comments into preview cards
+
+## [1.1.1] - 2026-08-23
+
+### Added
+
+- Attach photos to proposal comments
+
+## [1.1.0] - 2026-08-22
+
+### Added
+
+- Add a cached place-search endpoint for the map
+
+## [1.0.0] - 2026-08-22
+
+### Added
+
+- Initial release
+- Add per-proposal flight time estimate and comments
+- Replace the flight-time estimate with offline destination info
+- Recover notifications, access, rename/delete and destination info onto main
+
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.2.3...v1.3.0
+[1.2.3]: https://github.com/JanikGeist/nexus-vacations/compare/v1.2.2...v1.2.3
+[1.2.2]: https://github.com/JanikGeist/nexus-vacations/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.1.2...v1.2.0
+[1.1.2]: https://github.com/JanikGeist/nexus-vacations/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/JanikGeist/nexus-vacations/releases/tag/v1.0.0
