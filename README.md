@@ -25,11 +25,13 @@ creator is its owner (full access). Everyone else's access is a live
 
 The roster is authorised by **your own session**: nexus-sharing's
 `GET /shares/members` lets any grantee of a collaborative resource list the
-other grantees, so no service token is involved. A delegation token is used
-only where there is genuinely no caller identity to authorise with — the
-notification fan-out (any member triggers it, but it has to reach everyone)
-and revoking a trip's shares when it is deleted (which must also catch shares
-the deleting owner did not create).
+other grantees. This service calls it as you, with your access token exchanged
+by Keycloak for one addressed to nexus-sharing (RFC 8693, TKT-125). Its own
+service token is used only where there is genuinely no caller identity to
+authorise with — the notification fan-out (any member triggers it, but it has
+to reach everyone) and revoking a trip's shares when it is deleted (which must
+also catch shares the deleting owner did not create) — and to tell
+nexus-sharing and nexus-realtime who owns a trip, from the trip record.
 
 ## Notifications
 
@@ -415,10 +417,10 @@ Requires a running `nexus-sharing` (for authorization) and the shared
 `nexus-infra` MySQL instance — run both from `nexus-infra`'s
 `docker compose up -d`.
 
-**Deployment note:** `INTERNAL_JWT_SECRET` must be the same value in this
-service's `.env` and nexus-sharing's (same convention as every other
-delegation-JWT pair in this stack), and nexus-sharing's `ALLOWED_CALLERS`
-must include `nexus-vacations` — otherwise `GET /:id/access` and every
+**Deployment note:** this service needs its Keycloak client secret in
+`OIDC_CLIENT_SECRET` (nexus-infra `make keycloak-services`), Keycloak must let
+it call and exchange tokens for nexus-sharing (the same script), and
+nexus-sharing's `ALLOWED_CALLERS` must include `nexus-vacations` — otherwise `GET /:id/access` and every
 notification fan-out will fail (logged, not thrown — see the notifications
 table above).
 

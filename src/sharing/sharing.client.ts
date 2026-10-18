@@ -1,8 +1,8 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, UnauthorizedException } from "@nestjs/common";
 import type { Request } from "express";
 import {
   ACCESS_TOKEN_HEADER,
-  DelegationTokenService,
+  ServiceTokenClient,
 } from "@janikgeist/nexus-authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
@@ -65,20 +65,20 @@ interface GrantedSharesPage {
 
 /**
  * Client for nexus-sharing, the sole source of trip membership beyond the trip's
- * creator. User-scoped calls (checkAccess, listGrantedTripIds, getShare,
- * revokeShare) relay the caller's Keycloak access token (X-Auth-Request-Access-Token)
- * and identity headers one hop further, so nexus-sharing verifies the same user
- * itself (TKT-126) rather than trusting an identity this service could make up. listMembers is different: it
- * calls a DelegationGuard-protected internal route with its own signed
- * service token instead, because it needs to work regardless of which trip
+ * creator. User-scoped calls (checkAccess, listGrantedTripIds, listMembersAsUser,
+ * getShare, revokeShare) act as the requesting user: their access token,
+ * exchanged by Keycloak for one addressed to nexus-sharing (RFC 8693), so
+ * nexus-sharing verifies the same user itself rather than trusting an identity
+ * this service could make up (TKT-125). listMembersAsService and the owner
+ * registration use this service's own token instead: they must work whichever
  * member triggered the call (e.g. notification fan-out from a non-owner's
- * action), not just when the owner themselves is asking.
+ * action), and the owner comes from the trip record.
  */
 @Injectable()
 export class SharingClient {
   private readonly logger = new Logger(SharingClient.name);
 
-  constructor(private readonly tokens: DelegationTokenService) {}
+  constructor(private readonly tokens: ServiceTokenClient) {}
 
   /**
    * Whether the requesting user (from the relayed headers) holds an active Share
@@ -92,7 +92,7 @@ export class SharingClient {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...this.forwardedHeaders(req),
+        ...(await this.asUser(req)),
       },
       body: JSON.stringify({ resourceType: "trip", resourceId: tripId }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -125,7 +125,7 @@ export class SharingClient {
       if (cursor) url.searchParams.set("cursor", cursor);
 
       const res = await fetch(url, {
-        headers: this.forwardedHeaders(req),
+        headers: await this.asUser(req),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
@@ -155,7 +155,7 @@ export class SharingClient {
     url.searchParams.set("resourceId", tripId);
 
     const res = await fetch(url, {
-      headers: this.forwardedHeaders(req),
+      headers: await this.asUser(req),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -170,7 +170,7 @@ export class SharingClient {
 
   /**
    * The trip's members with no user in the request at all, via nexus-sharing's
-   * DelegationGuard-protected internal route.
+   * ServiceTokenGuard-protected internal route.
    *
    * Reserved for the two cases that genuinely have no usable caller identity:
    * notification fan-out (any member can trigger it, but it must reach
@@ -184,7 +184,7 @@ export class SharingClient {
     url.searchParams.set("resourceId", tripId);
 
     const res = await fetch(url, {
-      headers: { authorization: `Bearer ${this.tokens.sign("nexus-sharing")}` },
+      headers: { ...(await this.tokens.authHeader("nexus-sharing")) },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -204,7 +204,7 @@ export class SharingClient {
    */
   async getShare(req: Request, shareId: string): Promise<ShareSummary | null> {
     const res = await fetch(`${SHARING_URL}/shares/${shareId}`, {
-      headers: this.forwardedHeaders(req),
+      headers: await this.asUser(req),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
@@ -223,7 +223,7 @@ export class SharingClient {
   async revokeShare(req: Request, shareId: string): Promise<void> {
     const res = await fetch(`${SHARING_URL}/shares/${shareId}`, {
       method: "DELETE",
-      headers: this.forwardedHeaders(req),
+      headers: await this.asUser(req),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok && res.status !== 204) {
@@ -249,12 +249,13 @@ export class SharingClient {
    * nexus-sharing hiccuped is a trip lost.
    */
   async setResourceOwner(tripId: string, ownerUserId: string): Promise<void> {
-    // The owner is the token's `sub`; nexus-sharing never reads it from the body.
-    await this.ownerRequest(
-      "PUT",
-      { resourceType: "trip", resourceId: tripId },
+    // This service's own statement about its trip, with its own token: the
+    // owner comes from the trip record, never from whoever triggered the call.
+    await this.ownerRequest("PUT", {
+      resourceType: "trip",
+      resourceId: tripId,
       ownerUserId,
-    );
+    });
   }
 
   async clearResourceOwner(tripId: string): Promise<void> {
@@ -267,13 +268,12 @@ export class SharingClient {
   private async ownerRequest(
     method: "PUT" | "DELETE",
     body: Record<string, string>,
-    ownerUserId?: string,
   ): Promise<void> {
     const res = await fetch(`${SHARING_URL}/internal/resources/owner`, {
       method,
       headers: {
         "content-type": "application/json",
-        ...this.tokens.authHeader("nexus-sharing", { userId: ownerUserId }),
+        ...(await this.tokens.authHeader("nexus-sharing")),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -287,22 +287,16 @@ export class SharingClient {
     }
   }
 
-  private forwardedHeaders(req: Request): Record<string, string> {
-    const pick = (name: string): string | undefined => {
-      const v = req.headers[name];
-      return typeof v === "string" ? v : undefined;
-    };
-
-    const headers: Record<string, string> = {};
-    // nexus-sharing verifies the token; without it the call gets a 401.
-    const token = pick(ACCESS_TOKEN_HEADER);
-    if (token) headers[ACCESS_TOKEN_HEADER] = token;
-    const user = pick("x-auth-request-user");
-    const email = pick("x-auth-request-email");
-    const username = pick("x-auth-request-preferred-username");
-    if (user) headers["x-auth-request-user"] = user;
-    if (email) headers["x-auth-request-email"] = email;
-    if (username) headers["x-auth-request-preferred-username"] = username;
-    return headers;
+  /**
+   * A token for nexus-sharing that acts as the requesting user: theirs,
+   * exchanged by Keycloak (RFC 8693), so nexus-sharing sees the same user
+   * without this service being able to name any other (TKT-125).
+   */
+  private async asUser(req: Request): Promise<{ authorization: string }> {
+    const token = req.headers[ACCESS_TOKEN_HEADER];
+    if (typeof token !== "string") {
+      throw new UnauthorizedException("Missing access token");
+    }
+    return this.tokens.authHeaderFor("nexus-sharing", token);
   }
 }

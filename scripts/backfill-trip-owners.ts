@@ -13,7 +13,7 @@
  */
 import { PrismaClient } from "@prisma/client";
 import {
-  DelegationTokenService,
+  ServiceTokenClient,
   resolveAuthzOptions,
 } from "@janikgeist/nexus-authz";
 import { SharingClient } from "../src/sharing/sharing.client";
@@ -21,8 +21,11 @@ import { SharingClient } from "../src/sharing/sharing.client";
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const sharing = new SharingClient(
-    new DelegationTokenService(
-      resolveAuthzOptions({ serviceName: "nexus-vacations" }),
+    new ServiceTokenClient(
+      resolveAuthzOptions({
+        serviceName: "nexus-vacations",
+        callsServices: true,
+      }),
     ),
   );
 

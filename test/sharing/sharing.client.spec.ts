@@ -1,10 +1,10 @@
-import type { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { UnauthorizedException } from "@nestjs/common";
 import type { Request } from "express";
+import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient owner of record", () => {
-  const authHeader = jest.fn(() => ({ authorization: "Bearer token" }));
-  const tokens = { authHeader } as unknown as DelegationTokenService;
+  const tokens = fakeServiceTokens();
   let client: SharingClient;
   let fetchMock: jest.SpyInstance;
 
@@ -17,19 +17,18 @@ describe("SharingClient owner of record", () => {
 
   afterEach(() => fetchMock.mockRestore());
 
-  it("registers a trip's owner with a delegation token", async () => {
+  it("registers a trip's owner with this service's own token", async () => {
     await client.setResourceOwner("trip-1", "user-1");
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/internal\/resources\/owner$/);
     expect(init.method).toBe("PUT");
-    expect(init.headers).toMatchObject({ authorization: "Bearer token" });
+    expect(tokens.audienceOf(init.headers)).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(init.headers)).toBeUndefined();
     expect(JSON.parse(init.body as string)).toEqual({
       resourceType: "trip",
       resourceId: "trip-1",
-    });
-    expect(authHeader).toHaveBeenCalledWith("nexus-sharing", {
-      userId: "user-1",
+      ownerUserId: "user-1",
     });
   });
 
@@ -54,10 +53,10 @@ describe("SharingClient owner of record", () => {
 });
 
 describe("SharingClient.checkAccess", () => {
-  const tokens = {
-    authHeader: () => ({ authorization: "Bearer token" }),
-  } as unknown as DelegationTokenService;
-  const req = { headers: {} } as Request;
+  const tokens = fakeServiceTokens();
+  const req = {
+    headers: { "x-auth-request-access-token": "caller-token" },
+  } as unknown as Request;
   let fetchMock: jest.SpyInstance;
 
   afterEach(() => fetchMock.mockRestore());
@@ -87,7 +86,7 @@ describe("SharingClient.checkAccess", () => {
 });
 
 describe("SharingClient user-scoped calls", () => {
-  const tokens = {} as unknown as DelegationTokenService;
+  const tokens = fakeServiceTokens();
   let fetchMock: jest.SpyInstance;
 
   beforeEach(() => {
@@ -100,7 +99,7 @@ describe("SharingClient user-scoped calls", () => {
 
   afterEach(() => fetchMock.mockRestore());
 
-  it("relays the caller's access token, which nexus-sharing verifies", async () => {
+  it("acts as the caller with their token, exchanged for nexus-sharing", async () => {
     const req = {
       headers: {
         "x-auth-request-access-token": "caller-token",
@@ -112,11 +111,69 @@ describe("SharingClient user-scoped calls", () => {
     await new SharingClient(tokens).listGrantedTripIds(req);
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(init.headers).toMatchObject({
-      "x-auth-request-access-token": "caller-token",
-      "x-auth-request-user": "user-1",
-    });
-    // Roles are never relayed; nexus-sharing reads them from the token.
-    expect(init.headers).not.toHaveProperty("x-auth-request-groups");
+    expect(tokens.audienceOf(init.headers)).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(init.headers)).toBe("caller-token");
+    // Nothing else is relayed: nexus-sharing takes the user from the token.
+    expect(Object.keys(init.headers as object)).toEqual(["authorization"]);
+  });
+
+  it("refuses to act for a request that carries no user token", async () => {
+    await expect(
+      new SharingClient(tokens).listGrantedTripIds({
+        headers: {},
+      } as unknown as Request),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("SharingClient: whose authority each call carries", () => {
+  const tokens = fakeServiceTokens();
+  const req = {
+    headers: { "x-auth-request-access-token": "caller-token" },
+  } as unknown as Request;
+  const TRIP = "trip-1";
+  const SHARE = "share-1";
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    // A body every call can read; what matters here is the first request's headers.
+    fetchMock = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({ items: [], nextCursor: null, permissions: {} }),
+            { status: 200 },
+          ),
+      );
+  });
+
+  afterEach(() => fetchMock.mockRestore());
+
+  const sentHeaders = (): HeadersInit | undefined =>
+    (fetchMock.mock.calls[0] as [string, RequestInit])[1].headers;
+
+  it.each<[string, (c: SharingClient) => Promise<unknown>]>([
+    ["checkAccess", (c) => c.checkAccess(req, TRIP)],
+    ["listGrantedTripIds", (c) => c.listGrantedTripIds(req)],
+    ["listMembersAsUser", (c) => c.listMembersAsUser(req, TRIP)],
+    ["getShare", (c) => c.getShare(req, SHARE)],
+    ["revokeShare", (c) => c.revokeShare(req, SHARE)],
+  ])("%s acts as the caller (their token, exchanged)", async (_name, call) => {
+    await call(new SharingClient(tokens)).catch(() => undefined);
+
+    expect(fetchMock).toHaveBeenCalled();
+    expect(tokens.audienceOf(sentHeaders())).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(sentHeaders())).toBe("caller-token");
+  });
+
+  it("listMembersAsService uses this service's own token", async () => {
+    await new SharingClient(tokens)
+      .listMembersAsService(TRIP)
+      .catch(() => undefined);
+
+    expect(tokens.audienceOf(sentHeaders())).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(sentHeaders())).toBeUndefined();
   });
 });

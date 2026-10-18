@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Readable } from "stream";
 import type { ReadableStream as WebReadableStream } from "stream/web";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@janikgeist/nexus-authz";
 
 const FILES_URL = process.env["FILES_URL"] ?? "http://nexus-files:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
@@ -36,13 +36,13 @@ export interface FileStream {
  * cannot fetch it themselves.
  *
  * nexus-vacations must appear in nexus-files' ALLOWED_CALLERS; when it does
- * not, the delegation token is rejected and every call here fails.
+ * not, its service token is refused and every call here fails.
  */
 @Injectable()
 export class FilesClient {
   private readonly logger = new Logger(FilesClient.name);
 
-  constructor(private readonly tokens: DelegationTokenService) {}
+  constructor(private readonly tokens: ServiceTokenClient) {}
 
   /**
    * Returns the file's owner and media type, or null when it does not exist.
@@ -54,7 +54,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}`, {
-        headers: { authorization: `Bearer ${this.tokens.sign("nexus-files")}` },
+        headers: { ...(await this.tokens.authHeader("nexus-files")) },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
@@ -95,7 +95,7 @@ export class FilesClient {
     let res: Response;
     try {
       res = await fetch(`${FILES_URL}/internal/files/${fileId}/stream`, {
-        headers: { authorization: `Bearer ${this.tokens.sign("nexus-files")}` },
+        headers: { ...(await this.tokens.authHeader("nexus-files")) },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
