@@ -72,6 +72,27 @@ describe("HTTP pipeline (e2e)", () => {
     });
   });
 
+  it("pages the trip list, refusing limit > 200 or a bad cursor", async () => {
+    sharing.listGrantedTripIds.mockResolvedValue([]);
+    prisma.trip.findMany.mockResolvedValue([]);
+    const res = await request(app.getHttpServer())
+      .get("/")
+      .query({ limit: 200 })
+      .set(IDENTITY)
+      .expect(200);
+    expect(res.body).toEqual({ items: [], nextCursor: null });
+    await request(app.getHttpServer())
+      .get("/")
+      .query({ limit: 201 })
+      .set(IDENTITY)
+      .expect(400);
+    await request(app.getHttpServer())
+      .get("/")
+      .query({ cursor: "x" })
+      .set(IDENTITY)
+      .expect(400);
+  });
+
   it("400s an unknown body field, naming it in errors", async () => {
     const res = await request(app.getHttpServer())
       .post("/")

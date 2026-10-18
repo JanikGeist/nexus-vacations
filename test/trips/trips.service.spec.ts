@@ -1005,7 +1005,7 @@ describe("TripsService", () => {
         { id: "p-1", label: "Lisbon", lat: 38.72, lng: -9.14 },
       ] as never);
 
-      const result = await service.list("owner-1", req);
+      const { items: result } = await service.list("owner-1", req, {});
 
       expect(result[0]?.lockedProposal).toEqual({
         id: "p-1",
@@ -1028,7 +1028,7 @@ describe("TripsService", () => {
         { id: "p-2", label: null, lat: 3, lng: 4 },
       ] as never);
 
-      const result = await service.list("owner-1", req);
+      const { items: result } = await service.list("owner-1", req, {});
 
       expect(prisma.proposal.findMany).toHaveBeenCalledTimes(1);
       expect(result.map((t) => t.lockedProposal?.id)).toEqual(["p-1", "p-2"]);
@@ -1038,9 +1038,35 @@ describe("TripsService", () => {
       sharing.listGrantedTripIds.mockResolvedValue([]);
       prisma.trip.findMany.mockResolvedValue([makeTrip()] as never);
 
-      await service.list("owner-1", req);
+      await service.list("owner-1", req, {});
 
       expect(prisma.proposal.findMany).not.toHaveBeenCalled();
+    });
+
+    it("pages newest first, with the id as tie-breaker", async () => {
+      sharing.listGrantedTripIds.mockResolvedValue(["shared-1"]);
+      prisma.trip.findMany.mockResolvedValue([
+        makeTrip({ id: "t-1" }),
+        makeTrip({ id: "t-2" }),
+        makeTrip({ id: "t-3" }),
+      ] as never);
+
+      const page = await service.list("owner-1", req, {
+        cursor: "t-0",
+        limit: 2,
+      });
+
+      expect(prisma.trip.findMany).toHaveBeenCalledWith({
+        where: {
+          OR: [{ createdBy: "owner-1" }, { id: { in: ["shared-1"] } }],
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 3,
+        cursor: { id: "t-0" },
+        skip: 1,
+      });
+      expect(page.items.map((t) => t.id)).toEqual(["t-1", "t-2"]);
+      expect(page.nextCursor).toBe("t-2");
     });
 
     it("survives a locked proposal that no longer exists", async () => {
@@ -1050,7 +1076,7 @@ describe("TripsService", () => {
       ] as never);
       prisma.proposal.findMany.mockResolvedValue([] as never);
 
-      const result = await service.list("owner-1", req);
+      const { items: result } = await service.list("owner-1", req, {});
 
       expect(result[0]?.lockedProposal).toBeNull();
     });
