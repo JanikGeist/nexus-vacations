@@ -290,3 +290,35 @@ describe("live channel over HTTP", () => {
     });
   });
 });
+
+describe("live channel on shutdown", () => {
+  it("ends open streams so app.close() doesn't wait for them", async () => {
+    const trips = mockDeep<TripsService>();
+    trips.assertMember.mockResolvedValue({ owner: true, write: true });
+    const moduleRef = await Test.createTestingModule({
+      imports: [LiveModule],
+      controllers: [LiveController],
+      providers: [{ provide: TripsService, useValue: trips }],
+    }).compile();
+    const app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.listen(0);
+    const { port } = app.getHttpServer().address() as AddressInfo;
+
+    const res = await fetch(`http://127.0.0.1:${port}/${TRIP}/events`, {
+      headers: HEADERS,
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (!text.includes("event: ready")) {
+      const { value } = await reader.read();
+      text += decoder.decode(value, { stream: true });
+    }
+
+    // Without closing the streams, close() hangs until Jest's timeout.
+    await app.close();
+    let done = false;
+    while (!done) ({ done } = await reader.read());
+  }, 5000);
+});
