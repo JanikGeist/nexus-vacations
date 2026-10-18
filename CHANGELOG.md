@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-10-18
+
 ### Added
 
 - Published under the Apache License 2.0, with NOTICE, SECURITY.md, CONTRIBUTING.md, a README and this changelog
@@ -28,6 +30,7 @@ All notable changes to this project are documented here. The format is based on
 ### Security
 
 - Every user request is authenticated by verifying the Keycloak access token Traefik passes on (`X-Auth-Request-Access-Token`) against the realm's keys, instead of trusting the forwarded headers
+- Link previews connect to exactly the address that passed the public-address check, so a host can't switch to an internal address between the check and the request (DNS rebinding)
 
 ## [1.6.1] - 2026-10-09
 
@@ -121,7 +124,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.4.0...v1.5.0
