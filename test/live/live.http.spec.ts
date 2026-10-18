@@ -7,13 +7,23 @@ import { LiveController } from "../../src/live/live.controller";
 import { LiveModule } from "../../src/live/live.module";
 import { TripsService } from "../../src/trips/trips.service";
 import { TripEventBus } from "../../src/live/trip-events";
+import { AccessTokenVerifier, OIDC_CONFIG } from "@janikgeist/nexus-authz";
+import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
-const HEADERS = {
-  "x-auth-request-user": "alice",
-  "x-auth-request-preferred-username": "Alice",
-  "x-auth-request-email": "alice@example.com",
-};
+let HEADERS: Record<string, string>;
+let oidc: TestOidc;
+
+// Signed by a local test issuer, verified for real by the guard (TKT-126).
+beforeAll(async () => {
+  oidc = await createTestOidc();
+  HEADERS = await oidc.headers({
+    userId: "alice",
+    email: "alice@example.com",
+    username: "Alice",
+    roles: ["ROLE_USER"],
+  });
+});
 
 /**
  * The live channel over a real HTTP server, because the parts most likely to
@@ -37,7 +47,12 @@ describe("live channel over HTTP", () => {
       // TripsService is supplied directly rather than imported: the controller
       // only needs its membership check, and pulling in TripsModule would drag
       // Prisma and every outbound client along for a wire-format test.
-      providers: [{ provide: TripsService, useValue: trips }],
+      providers: [
+        { provide: TripsService, useValue: trips },
+        // No AuthzModule here, so the guard's verifier comes with the test issuer.
+        AccessTokenVerifier,
+        { provide: OIDC_CONFIG, useValue: oidc.config },
+      ],
     }).compile();
 
     // The production pipeline, so the DTO and the error bodies behave here as
@@ -269,9 +284,7 @@ describe("live channel over HTTP", () => {
       // Its own identity: the limiter is per member, and the test above has
       // already spent Alice's allowance a few milliseconds ago.
       const carol = {
-        ...HEADERS,
-        "x-auth-request-user": "carol",
-        "x-auth-request-preferred-username": "Carol",
+        ...(await oidc.headers({ userId: "carol", username: "Carol" })),
         "content-type": "application/json",
       };
       const body = JSON.stringify({ lat: 1, lng: 1 });
@@ -298,7 +311,12 @@ describe("live channel on shutdown", () => {
     const moduleRef = await Test.createTestingModule({
       imports: [LiveModule],
       controllers: [LiveController],
-      providers: [{ provide: TripsService, useValue: trips }],
+      providers: [
+        { provide: TripsService, useValue: trips },
+        // No AuthzModule here, so the guard's verifier comes with the test issuer.
+        AccessTokenVerifier,
+        { provide: OIDC_CONFIG, useValue: oidc.config },
+      ],
     }).compile();
     const app = moduleRef.createNestApplication();
     configureApp(app);

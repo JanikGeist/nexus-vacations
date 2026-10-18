@@ -32,7 +32,7 @@ export class UserClient {
   async findUsername(sub: string): Promise<string | null> {
     try {
       const res = await fetch(`${USER_URL}/internal/users/${sub}`, {
-        headers: { authorization: `Bearer ${this.tokens.sign()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign("nexus-user")}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {

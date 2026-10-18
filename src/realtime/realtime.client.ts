@@ -35,7 +35,10 @@ export class RealtimeClient {
    * and from the backfill is safe — the second call updates the title and owner
    * rather than making a second room.
    */
-  async openRoom(input: {
+  async openRoom({
+    createdBy,
+    ...room
+  }: {
     sourceType: string;
     sourceId: string;
     title: string;
@@ -45,9 +48,10 @@ export class RealtimeClient {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...this.tokens.authHeader(),
+        // The room's creator of record is the token's `sub`, not a body field.
+        ...this.tokens.authHeader("nexus-realtime", { userId: createdBy }),
       },
-      body: JSON.stringify(input),
+      body: JSON.stringify(room),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
@@ -67,7 +71,7 @@ export class RealtimeClient {
       method: "DELETE",
       headers: {
         "content-type": "application/json",
-        ...this.tokens.authHeader(),
+        ...this.tokens.authHeader("nexus-realtime"),
       },
       body: JSON.stringify({ sourceType, sourceId }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

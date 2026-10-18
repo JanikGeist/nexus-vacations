@@ -64,7 +64,6 @@ describe("RealtimeClient", () => {
         sourceType: "trip",
         sourceId: "trip-1",
         title: "Sardinia",
-        createdBy: "owner-1",
       });
     });
 
@@ -87,6 +86,9 @@ describe("RealtimeClient", () => {
       const payload = decodePayload(token);
 
       expect(payload.caller).toBe("nexus-vacations");
+      expect(payload.aud).toBe("nexus-realtime");
+      // The creator travels as the token's sub, not in the body.
+      expect(payload.sub).toBe("owner-1");
     });
 
     it("throws with the response text truncated", async () => {
