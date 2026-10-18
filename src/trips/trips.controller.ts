@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   HttpCode,
-  Param,
   Patch,
   Post,
   Put,
@@ -13,6 +12,7 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import { UuidParam } from "@janikgeist/nexus-http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
@@ -68,18 +68,17 @@ export class TripsController {
     return this.trips.list(identity.userId, req);
   }
 
-  // Declared ahead of GET /:tripId even though the latter's :tripId param is
-  // UUID-constrained and "countries" could never match it anyway — kept for
-  // the same reason the file-level comment gives for the UUID constraint:
-  // literal routes reading unambiguously above parameterised ones.
+  // Must stay ahead of GET /:tripId: Express 5 (NestJS 11) takes no inline
+  // UUID pattern on :tripId any more, so the first registered match wins and
+  // "countries" would otherwise be taken for a trip id (app.e2e covers it).
   @Get("countries")
   listCountries() {
     return this.destinations.listSelectableCountries();
   }
 
   // Type-ahead place search for the map's search box, proxied to an external
-  // geocoder (see src/geocoding/). Declared with the other literal routes for
-  // the same readability reason given above. The class-level guard is also what
+  // geocoder (see src/geocoding/). Ahead of GET /:tripId for the same reason
+  // as /countries. The class-level guard is also what
   // keeps this from being an open geocoder relay for the internet.
   @Get("places")
   searchPlaces(@Query() dto: SearchPlacesDto) {
@@ -103,7 +102,7 @@ export class TripsController {
   get(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Query("origin") origin?: string,
   ) {
     return this.trips.get(identity, req, tripId, origin);
@@ -112,7 +111,7 @@ export class TripsController {
   @Patch(TRIP_ID)
   rename(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: UpdateTripDto,
   ) {
     return this.trips.rename(identity.userId, tripId, dto);
@@ -123,7 +122,7 @@ export class TripsController {
   deleteTrip(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.delete(identity.userId, req, tripId);
   }
@@ -131,7 +130,7 @@ export class TripsController {
   @Patch(`${TRIP_ID}/settings`)
   updateSettings(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: UpdateTripSettingsDto,
   ) {
     return this.trips.updateSettings(identity.userId, tripId, dto);
@@ -140,7 +139,7 @@ export class TripsController {
   @Post(`${TRIP_ID}/lock`)
   lock(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: LockTripDto,
   ) {
     return this.trips.lock(identity.userId, tripId, dto);
@@ -149,7 +148,7 @@ export class TripsController {
   @Post(`${TRIP_ID}/unlock`)
   unlock(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.unlock(identity.userId, tripId);
   }
@@ -157,7 +156,7 @@ export class TripsController {
   @Post(`${TRIP_ID}/runoff`)
   startRunoff(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: StartRunoffDto,
   ) {
     return this.trips.startRunoff(identity.userId, tripId, dto);
@@ -167,7 +166,7 @@ export class TripsController {
   @HttpCode(204)
   cancelRunoff(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.cancelRunoff(identity.userId, tripId);
   }
@@ -176,7 +175,7 @@ export class TripsController {
   castRunoffVote(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: CastRunoffVoteDto,
   ) {
     return this.trips.castRunoffVote(identity, req, tripId, dto);
@@ -187,7 +186,7 @@ export class TripsController {
   removeRunoffVote(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.removeRunoffVote(identity, req, tripId);
   }
@@ -196,7 +195,7 @@ export class TripsController {
   createProposal(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: CreateProposalDto,
   ) {
     return this.trips.createProposal(identity, req, tripId, dto);
@@ -207,8 +206,8 @@ export class TripsController {
   deleteProposal(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
   ) {
     return this.trips.deleteProposal(identity, req, tripId, proposalId);
   }
@@ -217,8 +216,8 @@ export class TripsController {
   castVote(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
     @Body() dto: CastVoteDto,
   ) {
     return this.trips.castVote(identity, req, tripId, proposalId, dto);
@@ -229,8 +228,8 @@ export class TripsController {
   removeVote(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
   ) {
     return this.trips.removeVote(identity, req, tripId, proposalId);
   }
@@ -239,8 +238,8 @@ export class TripsController {
   addComment(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
     @Body() dto: CreateCommentDto,
   ) {
     return this.trips.addComment(identity, req, tripId, proposalId, dto);
@@ -250,8 +249,8 @@ export class TripsController {
   listComments(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
   ) {
     return this.trips.listComments(identity, req, tripId, proposalId);
   }
@@ -261,9 +260,9 @@ export class TripsController {
   deleteComment(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
-    @Param("commentId") commentId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
+    @UuidParam("commentId") commentId: string,
   ) {
     return this.trips.deleteComment(
       identity,
@@ -288,10 +287,10 @@ export class TripsController {
   async attachmentContent(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
-    @Param("commentId") commentId: string,
-    @Param("attachmentId") attachmentId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
+    @UuidParam("commentId") commentId: string,
+    @UuidParam("attachmentId") attachmentId: string,
     @Res() res: Response,
   ) {
     const content = await this.trips.streamAttachment(
@@ -333,10 +332,10 @@ export class TripsController {
   async linkPreviewImage(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("proposalId") proposalId: string,
-    @Param("commentId") commentId: string,
-    @Param("linkId") linkId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("proposalId") proposalId: string,
+    @UuidParam("commentId") commentId: string,
+    @UuidParam("linkId") linkId: string,
     @Res() res: Response,
   ) {
     const image = await this.trips.streamLinkImage(
@@ -376,7 +375,7 @@ export class TripsController {
   ensureChat(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.ensureChatRoom(identity, req, tripId);
   }
@@ -392,7 +391,7 @@ export class TripsController {
   listAccess(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
   ) {
     return this.trips.listAccess(identity, req, tripId);
   }
@@ -402,8 +401,8 @@ export class TripsController {
   revokeAccess(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
-    @Param("shareId") shareId: string,
+    @UuidParam("tripId") tripId: string,
+    @UuidParam("shareId") shareId: string,
   ) {
     return this.trips.revokeAccess(identity.userId, req, tripId, shareId);
   }

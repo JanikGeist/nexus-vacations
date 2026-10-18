@@ -6,12 +6,12 @@ import {
   HttpCode,
   HttpException,
   Logger,
-  Param,
   Post,
   Req,
   Res,
   UseGuards,
 } from "@nestjs/common";
+import { UuidParam } from "@janikgeist/nexus-http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
@@ -73,7 +73,7 @@ export class LiveController {
   async stream(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Res() res: Response,
   ): Promise<void> {
     await this.trips.assertMember(identity, req, tripId);
@@ -152,7 +152,7 @@ export class LiveController {
   @HttpCode(204)
   updatePresence(
     @CurrentIdentity() identity: Identity,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: UpdatePresenceDto,
   ): void {
     const result = this.live.touch(
@@ -183,7 +183,7 @@ export class LiveController {
   async ping(
     @CurrentIdentity() identity: Identity,
     @Req() req: Request,
-    @Param("tripId") tripId: string,
+    @UuidParam("tripId") tripId: string,
     @Body() dto: CreatePingDto,
   ): Promise<void> {
     await this.trips.assertMember(identity, req, tripId);
