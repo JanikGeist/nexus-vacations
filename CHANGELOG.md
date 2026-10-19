@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Someone who isn't on a trip gets a 404 for it, as if it didn't exist, instead of a 403 that confirmed it does; members still get a 403 for what their access doesn't allow
+
 ### Changed
 
 - Releases are built once in CI and deployed by image digest: the VPS no longer builds, the migration runs before the swap, and a failed smoke test rolls back to the previous release (also by hand with the Rollback workflow)

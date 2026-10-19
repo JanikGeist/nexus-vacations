@@ -192,7 +192,7 @@ describe("HTTP pipeline (e2e)", () => {
       expect(res.body).toMatchObject({ status: 404 });
     });
 
-    it("refuses someone who is not a member of the trip", async () => {
+    it("is a 404 for someone who is not a member of the trip", async () => {
       prisma.trip.findUnique.mockResolvedValue({
         id: TRIP,
         name: "Sardinia",
@@ -204,7 +204,7 @@ describe("HTTP pipeline (e2e)", () => {
       await request(app.getHttpServer())
         .post(`/${TRIP}/chat`)
         .set(IDENTITY)
-        .expect(403);
+        .expect(404);
       expect(sharing.setResourceOwner).not.toHaveBeenCalled();
     });
   });
