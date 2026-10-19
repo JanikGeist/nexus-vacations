@@ -18,6 +18,7 @@ import {
   type FileDescription,
 } from "../../src/files/files.client";
 import { GeocodingClient } from "../../src/geocoding/geocoding.client";
+import { LinkPreviewService } from "../../src/link-preview/link-preview.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { RealtimeClient } from "../../src/realtime/realtime.client";
 import {
@@ -166,7 +167,7 @@ export interface IntegrationApp {
  * The real app on its own migrated MySQL database and broker vhost. Stand-ins
  * for what lives elsewhere: the OIDC issuer (a local test issuer the guards
  * verify against), nexus-sharing (membership, see FakeTripSharing),
- * nexus-files, nexus-realtime, nexus-user and the geocoder.
+ * nexus-files, nexus-realtime, nexus-user, the geocoder and link previews.
  */
 export async function startApp(): Promise<IntegrationApp> {
   process.env["DATABASE_URL"] = await createTestDatabase();
@@ -224,6 +225,13 @@ export async function startApp(): Promise<IntegrationApp> {
     .overrideProvider(UserClient)
     .useValue({
       findUsername: (sub: string) => Promise.resolve(USERNAMES[sub] ?? null),
+    })
+    // Link previews would fetch the web; any link serves a small image here.
+    .overrideProvider(LinkPreviewService)
+    .useValue({
+      resolveNow: () => Promise.resolve(),
+      fetchImage: () =>
+        Promise.resolve({ body: Buffer.from("png"), contentType: "image/png" }),
     })
     .overrideProvider(GeocodingClient)
     .useValue({ search: () => Promise.resolve([]) })

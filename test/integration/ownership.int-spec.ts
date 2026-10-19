@@ -19,6 +19,7 @@ interface World {
   second: string;
   comment: string;
   attachment: string;
+  link: string;
   share: string;
   tag: string;
 }
@@ -112,7 +113,7 @@ const ROUTES: Array<[string, (w: World) => { path: string; body?: object }]> = [
   [
     `GET ${C}/links/{linkId}/image`,
     (w) => ({
-      path: `/${w.trip}/proposals/${w.proposal}/comments/${w.comment}/links/${randomUUID()}/image`,
+      path: `/${w.trip}/proposals/${w.proposal}/comments/${w.comment}/links/${w.link}/image`,
     }),
   ],
   [`POST ${T}/chat`, (w) => ({ path: `/${w.trip}/chat` })],
@@ -272,7 +273,18 @@ describe("trip membership (real MySQL)", () => {
         where: { commentId: comment },
       })
     ).id;
-    w = { trip, proposal, second, comment, attachment, share, tag };
+    // A link preview in her comment, as the preview worker leaves it.
+    const link = (
+      await it_.prisma.commentLink.create({
+        data: {
+          commentId: comment,
+          url: "https://example.com/beach",
+          status: "READY",
+          imageUrl: "https://example.com/beach.png",
+        },
+      })
+    ).id;
+    w = { trip, proposal, second, comment, attachment, link, share, tag };
     expect(Object.values(w).every(Boolean)).toBe(true);
   });
 
@@ -338,6 +350,9 @@ describe("trip membership (real MySQL)", () => {
     await send(CAROL, "get", { path: "/" }).then((r) =>
       expect(r.text).toContain(w.trip),
     );
+    await send(CAROL, "get", {
+      path: `/${w.trip}/proposals/${w.proposal}/comments/${w.comment}/links/${w.link}/image`,
+    }).then((r) => expect(r.status).toBe(200));
     await send(ALICE, "delete", { path: `/${w.trip}/access/${w.share}` }).then(
       (r) => expect(r.status).toBeLessThan(300),
     );

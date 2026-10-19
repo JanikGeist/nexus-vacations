@@ -738,7 +738,14 @@ describe("TripsService", () => {
     });
 
     it("is a 404 for a link preview image to a non-member (the trip is not revealed)", async () => {
+      // Everything else lines up and has an image: only membership refuses.
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(makeLink() as never);
+      linkPreviews.fetchImage.mockResolvedValue({
+        body: Buffer.from("png"),
+        contentType: "image/png",
+      });
       sharing.checkAccess.mockResolvedValue(null);
 
       await expect(

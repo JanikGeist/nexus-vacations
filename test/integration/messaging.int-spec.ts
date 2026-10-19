@@ -102,7 +102,7 @@ describe("messaging (real RabbitMQ)", () => {
     ).toBe(2);
   });
 
-  it("removes a deleted user's trips, votes and keeps their words anonymised elsewhere", async () => {
+  it("removes a deleted user's trips and votes, and anonymises their proposals and comments elsewhere", async () => {
     const hers = await trip(ALICE);
     const bobs = await trip(BOB);
     it_.sharing.share(bobs.trip, ALICE, true);
@@ -116,6 +116,25 @@ describe("messaging (real RabbitMQ)", () => {
       .set(it_.as(ALICE))
       .send({ body: "count me in" })
       .expect(201);
+    // Her proposal in Bob's trip, and her vote in his run-off between the two.
+    const hersInBobs = await http()
+      .post(`/${bobs.trip}/proposals`)
+      .set(it_.as(ALICE))
+      .send({ lat: 41.9, lng: 12.5, label: "rome" })
+      .expect(201);
+    await http()
+      .post(`/${bobs.trip}/runoff`)
+      .set(it_.as(BOB))
+      .send({ proposalIds: [bobs.proposal, hersInBobs.body.id] })
+      .expect((r) => expect(r.status).toBeLessThan(300));
+    await http()
+      .put(`/${bobs.trip}/runoff/vote`)
+      .set(it_.as(ALICE))
+      .send({ proposalId: hersInBobs.body.id })
+      .expect((r) => expect(r.status).toBeLessThan(300));
+    expect(
+      await it_.prisma.runoffVote.count({ where: { userId: ALICE } }),
+    ).toBe(1);
 
     await it_.broker.publishAs(
       "user",
@@ -128,6 +147,13 @@ describe("messaging (real RabbitMQ)", () => {
       expect(await it_.prisma.trip.count({ where: { id: hers.trip } })).toBe(0);
     });
     expect(await it_.prisma.vote.count({ where: { userId: ALICE } })).toBe(0);
+    expect(
+      await it_.prisma.runoffVote.count({ where: { userId: ALICE } }),
+    ).toBe(0);
+    const proposal = await it_.prisma.proposal.findUniqueOrThrow({
+      where: { id: hersInBobs.body.id },
+    });
+    expect(proposal.createdBy).toBe(DELETED_USER_ID);
     const comment = await it_.prisma.comment.findFirstOrThrow({
       where: { body: "count me in" },
     });
