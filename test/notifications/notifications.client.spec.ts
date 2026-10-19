@@ -24,18 +24,22 @@ describe("NotificationsClient", () => {
     });
 
     // Contract shape expected by nexus-notifications' SendNotificationDto.
-    expect(enqueueCommand).toHaveBeenCalledWith("notifications.send", {
-      recipientType: "user",
-      recipientUserId: "11111111-1111-1111-1111-111111111111",
-      channels: ["browser", "ntfy"],
-      message: {
-        title: "Todos due today",
-        body: "You have 2 open todos due or overdue.",
+    expect(enqueueCommand).toHaveBeenCalledWith(
+      "notifications.send",
+      {
+        recipientType: "user",
+        recipientUserId: "11111111-1111-1111-1111-111111111111",
+        channels: ["browser", "ntfy"],
+        message: {
+          title: "Todos due today",
+          body: "You have 2 open todos due or overdue.",
+        },
+        contextKey: "todos-daily-reminder",
+        data: { dueToday: 1, overdue: 1 },
+        channelOverrides: { ntfy: { tags: ["warning"], priority: 4 } },
       },
-      contextKey: "todos-daily-reminder",
-      data: { dueToday: 1, overdue: 1 },
-      channelOverrides: { ntfy: { tags: ["warning"], priority: 4 } },
-    });
+      { tx: undefined },
+    );
   });
 
   it("omits optional fields when not provided", async () => {

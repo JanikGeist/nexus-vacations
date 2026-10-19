@@ -165,6 +165,9 @@ describe("TripsService", () => {
     destinations.describe.mockReturnValue(DESTINATION_INFO);
     sharing.listMembersAsService.mockResolvedValue([]);
     notifications.send.mockResolvedValue(undefined);
+    // Interactive transactions run on the same mock.
+    prisma.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) =>
+      fn(prisma)) as never);
     service = new TripsService(
       prisma,
       sharing,
@@ -915,6 +918,24 @@ describe("TripsService", () => {
       expect(notifications.send.mock.calls[0]![0].recipientUserId).toBe(
         "member-2",
       );
+      // Stored in the comment's transaction.
+      expect(notifications.send.mock.calls[0]![1]).toBe(prisma);
+    });
+
+    it("fails the comment when its notification cannot be stored with it", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      prisma.proposal.findUnique.mockResolvedValue(
+        makeProposal({ createdBy: "member-2" }) as never,
+      );
+      prisma.comment.create.mockResolvedValue(makeComment() as never);
+      notifications.send.mockRejectedValue(new Error("outbox insert failed"));
+
+      await expect(
+        service.addComment(member, req, "trip-1", "proposal-1", {
+          body: "Nice!",
+        }),
+      ).rejects.toThrow("outbox insert failed");
     });
 
     it("skips the comment notification when commenting on your own proposal", async () => {

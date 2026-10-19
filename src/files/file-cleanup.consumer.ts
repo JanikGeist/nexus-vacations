@@ -4,7 +4,7 @@ import {
   MessageConsumers,
   PoisonMessageError,
 } from "@janikgeist/nexus-messaging";
-import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 
 /** Published by nexus-files once a file's bytes are gone for good. */
 export const FILE_DELETED = "files.file.deleted";
@@ -23,18 +23,18 @@ export interface FileDeleted {
 export class FileCleanupConsumer implements OnModuleInit {
   private readonly logger = new Logger(FileCleanupConsumer.name);
 
-  constructor(
-    private readonly consumers: MessageConsumers,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly consumers: MessageConsumers) {}
 
   async onModuleInit(): Promise<void> {
-    await this.consumers.register<FileDeleted>({
+    await this.consumers.register<FileDeleted, Prisma.TransactionClient>({
       purpose: "file-cleanup",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: FILE_DELETED }],
       validate: toFileDeleted,
-      handle: async ({ data }) => {
-        const { attachments, comments } = await this.removeFile(data.fileId);
+      handle: async ({ data, tx }) => {
+        const { attachments, comments } = await this.removeFile(
+          tx,
+          data.fileId,
+        );
         if (attachments > 0) {
           this.logger.log(
             `file ${data.fileId} deleted: removed ${attachments} attachment(s), ${comments} empty comment(s)`,
@@ -44,30 +44,32 @@ export class FileCleanupConsumer implements OnModuleInit {
     });
   }
 
-  /** Idempotent: a second run finds nothing to remove. */
+  /**
+   * Runs in the message's transaction, so its writes and the
+   * processed-message record commit together.
+   */
   async removeFile(
+    tx: Prisma.TransactionClient,
     fileId: string,
   ): Promise<{ attachments: number; comments: number }> {
-    return this.prisma.$transaction(async (tx) => {
-      const affected = await tx.commentAttachment.findMany({
-        where: { fileId },
-        select: { commentId: true },
-      });
-      if (affected.length === 0) return { attachments: 0, comments: 0 };
-
-      const { count } = await tx.commentAttachment.deleteMany({
-        where: { fileId },
-      });
-      const { count: comments } = await tx.comment.deleteMany({
-        where: {
-          id: { in: [...new Set(affected.map((a) => a.commentId))] },
-          body: "",
-          attachments: { none: {} },
-          links: { none: {} },
-        },
-      });
-      return { attachments: count, comments };
+    const affected = await tx.commentAttachment.findMany({
+      where: { fileId },
+      select: { commentId: true },
     });
+    if (affected.length === 0) return { attachments: 0, comments: 0 };
+
+    const { count } = await tx.commentAttachment.deleteMany({
+      where: { fileId },
+    });
+    const { count: comments } = await tx.comment.deleteMany({
+      where: {
+        id: { in: [...new Set(affected.map((a) => a.commentId))] },
+        body: "",
+        attachments: { none: {} },
+        links: { none: {} },
+      },
+    });
+    return { attachments: count, comments };
   }
 }
 

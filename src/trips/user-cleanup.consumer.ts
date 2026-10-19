@@ -4,7 +4,7 @@ import {
   MessageConsumers,
   PoisonMessageError,
 } from "@janikgeist/nexus-messaging";
-import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 import { TripEventBus } from "../live/trip-events";
 
 /** Published by nexus-user after an admin deleted a user. */
@@ -32,24 +32,26 @@ export class UserCleanupConsumer implements OnModuleInit {
 
   constructor(
     private readonly consumers: MessageConsumers,
-    private readonly prisma: PrismaService,
     private readonly live: TripEventBus,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.consumers.register<UserDeleted>({
+    await this.consumers.register<UserDeleted, Prisma.TransactionClient>({
       purpose: "user-cleanup",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: USER_DELETED }],
       validate: toUserDeleted,
-      handle: async ({ data }) => {
-        const r = await this.removeUser(data.userId);
-        // Anyone with a deleted trip open is sent back to the list.
-        for (const tripId of r.deletedTripIds) {
-          this.live.emit(tripId, {
-            type: "trip.deleted",
-            actorUserId: DELETED_USER_ID,
-          });
-        }
+      handle: async ({ data, tx, afterCommit }) => {
+        const r = await this.removeUser(tx, data.userId);
+        // Anyone with a deleted trip open is sent back to the list, once the
+        // delete is committed and a re-fetch no longer finds the trip.
+        afterCommit(() => {
+          for (const tripId of r.deletedTripIds) {
+            this.live.emit(tripId, {
+              type: "trip.deleted",
+              actorUserId: DELETED_USER_ID,
+            });
+          }
+        });
         this.logger.log(
           `user ${data.userId} deleted: removed ${r.deletedTripIds.length} trip(s) and ${r.votes} vote(s), anonymised ${r.proposals} proposal(s) and ${r.comments} comment(s)`,
         );
@@ -57,39 +59,43 @@ export class UserCleanupConsumer implements OnModuleInit {
     });
   }
 
-  /** Idempotent: a second run finds nothing left keyed by the user. */
-  removeUser(userId: string): Promise<{
+  /**
+   * Runs in the message's transaction, so its writes and the
+   * processed-message record commit together.
+   */
+  async removeUser(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<{
     deletedTripIds: string[];
     votes: number;
     proposals: number;
     comments: number;
   }> {
-    return this.prisma.$transaction(async (tx) => {
-      const trips = await tx.trip.findMany({
-        where: { createdBy: userId },
-        select: { id: true },
-      });
-      const deletedTripIds = trips.map((t) => t.id);
-      // Proposals, votes and comments in them cascade with the trip.
-      await tx.trip.deleteMany({ where: { id: { in: deletedTripIds } } });
-
-      const votes = await tx.vote.deleteMany({ where: { userId } });
-      const runoffVotes = await tx.runoffVote.deleteMany({ where: { userId } });
-      const proposals = await tx.proposal.updateMany({
-        where: { createdBy: userId },
-        data: { createdBy: DELETED_USER_ID },
-      });
-      const comments = await tx.comment.updateMany({
-        where: { userId },
-        data: { userId: DELETED_USER_ID, username: DELETED_USER_NAME },
-      });
-      return {
-        deletedTripIds,
-        votes: votes.count + runoffVotes.count,
-        proposals: proposals.count,
-        comments: comments.count,
-      };
+    const trips = await tx.trip.findMany({
+      where: { createdBy: userId },
+      select: { id: true },
     });
+    const deletedTripIds = trips.map((t) => t.id);
+    // Proposals, votes and comments in them cascade with the trip.
+    await tx.trip.deleteMany({ where: { id: { in: deletedTripIds } } });
+
+    const votes = await tx.vote.deleteMany({ where: { userId } });
+    const runoffVotes = await tx.runoffVote.deleteMany({ where: { userId } });
+    const proposals = await tx.proposal.updateMany({
+      where: { createdBy: userId },
+      data: { createdBy: DELETED_USER_ID },
+    });
+    const comments = await tx.comment.updateMany({
+      where: { userId },
+      data: { userId: DELETED_USER_ID, username: DELETED_USER_NAME },
+    });
+    return {
+      deletedTripIds,
+      votes: votes.count + runoffVotes.count,
+      proposals: proposals.count,
+      comments: comments.count,
+    };
   }
 }
 

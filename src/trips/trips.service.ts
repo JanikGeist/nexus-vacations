@@ -890,21 +890,39 @@ export class TripsService {
     // would otherwise bury the thread under five cards.
     const linkUrl = extractFirstUrl(body);
 
-    const comment = await this.prisma.comment.create({
-      data: {
-        proposalId,
-        userId: identity.userId,
-        username: identity.username || identity.userId,
-        body,
-        attachments: { create: attachments },
-        links: { create: linkUrl ? [{ url: linkUrl }] : [] },
-      },
-      include: commentInclude,
+    const comment = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.comment.create({
+        data: {
+          proposalId,
+          userId: identity.userId,
+          username: identity.username || identity.userId,
+          body,
+          attachments: { create: attachments },
+          links: { create: linkUrl ? [{ url: linkUrl }] : [] },
+        },
+        include: commentInclude,
+      });
+      // Narrower than proposals/locks: only the proposal's author is
+      // notified, not the whole trip, since a comment thread paging every
+      // member would be noisy. Stored with the comment: both, or neither.
+      if (proposal.createdBy !== identity.userId) {
+        await this.notifications.send(
+          {
+            recipientUserId: proposal.createdBy,
+            channels: ["browser", "ntfy"],
+            title: `New comment on your proposal in ${trip.name}`,
+            body: `${identity.username || identity.userId}: ${body ? body.slice(0, 200) : photoSummary(attachments.length)}`,
+            contextKey: "vacations-comment-added",
+            data: { tripId: trip.id, proposalId, commentId: created.id },
+          },
+          tx,
+        );
+      }
+      return created;
     });
 
-    // Fire-and-forget, exactly like the notification below: the comment is
-    // already stored, and a slow or unreachable site must not hold up the
-    // response. The row starts PENDING and the thread re-reads it once the
+    // Fire-and-forget: the comment is already stored, and a slow or
+    // unreachable site must not hold up the response. The row starts PENDING and the thread re-reads it once the
     // unfurl lands.
     const link = comment.links[0];
     if (link) {
@@ -925,18 +943,6 @@ export class TripsService {
       proposalId,
       commentId: comment.id,
     });
-
-    // Narrower than proposals/locks: only the proposal's author is notified,
-    // not the whole trip — a comment thread paging every member would be noisy.
-    if (proposal.createdBy !== identity.userId) {
-      this.notifyUser(proposal.createdBy, {
-        channels: ["browser", "ntfy"],
-        title: `New comment on your proposal in ${trip.name}`,
-        body: `${identity.username || identity.userId}: ${body ? body.slice(0, 200) : photoSummary(attachments.length)}`,
-        contextKey: "vacations-comment-added",
-        data: { tripId: trip.id, proposalId, commentId: comment.id },
-      });
-    }
 
     return this.toCommentView(tripId, comment);
   }
