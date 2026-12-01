@@ -1,6 +1,6 @@
 {
   "name": "nexus-vacations",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "license": "Apache-2.0",
   "description": "Nexus Vacations service — collaborative vacation planning: propose locations, vote, lock in a decision",
   "scripts": {
