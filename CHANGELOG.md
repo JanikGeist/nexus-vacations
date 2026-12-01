@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-01
+
 ### Security
 
 - Updated body-parser, multer and @nestjs/platform-express to fix denial-of-service advisories
@@ -128,7 +130,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.5.0...v1.6.0
