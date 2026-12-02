@@ -117,10 +117,11 @@ export class TripsController {
   @Patch(TRIP_ID)
   rename(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
     @Body() dto: UpdateTripDto,
   ) {
-    return this.trips.rename(identity.userId, tripId, dto);
+    return this.trips.rename(identity.userId, req, tripId, dto);
   }
 
   @Delete(TRIP_ID)
@@ -136,45 +137,50 @@ export class TripsController {
   @Patch(`${TRIP_ID}/settings`)
   updateSettings(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
     @Body() dto: UpdateTripSettingsDto,
   ) {
-    return this.trips.updateSettings(identity.userId, tripId, dto);
+    return this.trips.updateSettings(identity.userId, req, tripId, dto);
   }
 
   @Post(`${TRIP_ID}/lock`)
   lock(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
     @Body() dto: LockTripDto,
   ) {
-    return this.trips.lock(identity.userId, tripId, dto);
+    return this.trips.lock(identity.userId, req, tripId, dto);
   }
 
   @Post(`${TRIP_ID}/unlock`)
   unlock(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
   ) {
-    return this.trips.unlock(identity.userId, tripId);
+    return this.trips.unlock(identity.userId, req, tripId);
   }
 
   @Post(`${TRIP_ID}/runoff`)
   startRunoff(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
     @Body() dto: StartRunoffDto,
   ) {
-    return this.trips.startRunoff(identity.userId, tripId, dto);
+    return this.trips.startRunoff(identity.userId, req, tripId, dto);
   }
 
   @Delete(`${TRIP_ID}/runoff`)
   @HttpCode(204)
   cancelRunoff(
     @CurrentIdentity() identity: Identity,
+    @Req() req: Request,
     @UuidParam("tripId") tripId: string,
   ) {
-    return this.trips.cancelRunoff(identity.userId, tripId);
+    return this.trips.cancelRunoff(identity.userId, req, tripId);
   }
 
   @Put(`${TRIP_ID}/runoff/vote`)

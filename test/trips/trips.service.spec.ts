@@ -189,13 +189,13 @@ describe("TripsService", () => {
       expect(sharing.checkAccess).not.toHaveBeenCalled();
     });
 
-    it("denies a member with no active share", async () => {
+    it("is a 404 for someone with no active share (the trip is not revealed)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue(null);
 
       await expect(
         service.createProposal(member, req, "trip-1", { lat: 1, lng: 2 }),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(NotFoundException);
     });
 
     it("denies a read-only share (no write permission)", async () => {
@@ -382,7 +382,7 @@ describe("TripsService", () => {
       ).resolves.toBeDefined();
     });
 
-    it("denies commenting to a non-member", async () => {
+    it("is a 404 for commenting to a non-member (the trip is not revealed)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue(null);
 
@@ -390,7 +390,7 @@ describe("TripsService", () => {
         service.addComment(member, req, "trip-1", "proposal-1", {
           body: "Hi",
         }),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(NotFoundException);
     });
 
     it("stores an attached photo and hands back a proxied URL, never a file id", async () => {
@@ -554,7 +554,7 @@ describe("TripsService", () => {
       expect(files.stream).toHaveBeenCalledWith("file-1");
     });
 
-    it("denies streaming an attachment to a non-member", async () => {
+    it("is a 404 for streaming an attachment to a non-member (the trip is not revealed)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue(null);
 
@@ -567,7 +567,7 @@ describe("TripsService", () => {
           "comment-1",
           "attachment-1",
         ),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(NotFoundException);
       expect(files.stream).not.toHaveBeenCalled();
     });
 
@@ -737,8 +737,15 @@ describe("TripsService", () => {
       expect(image.contentType).toBe("image/jpeg");
     });
 
-    it("denies a link preview image to a non-member", async () => {
+    it("is a 404 for a link preview image to a non-member (the trip is not revealed)", async () => {
+      // Everything else lines up and has an image: only membership refuses.
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      prisma.proposal.findUnique.mockResolvedValue(makeProposal() as never);
+      prisma.commentLink.findUnique.mockResolvedValue(makeLink() as never);
+      linkPreviews.fetchImage.mockResolvedValue({
+        body: Buffer.from("png"),
+        contentType: "image/png",
+      });
       sharing.checkAccess.mockResolvedValue(null);
 
       await expect(
@@ -750,7 +757,7 @@ describe("TripsService", () => {
           "comment-1",
           "link-1",
         ),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(NotFoundException);
       expect(linkPreviews.fetchImage).not.toHaveBeenCalled();
     });
 
@@ -944,7 +951,9 @@ describe("TripsService", () => {
         },
       ]);
 
-      await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+      await service.lock("owner-1", req, "trip-1", {
+        proposalId: "proposal-1",
+      });
       await flush();
 
       const recipients = notifications.send.mock.calls.map(
@@ -971,7 +980,7 @@ describe("TripsService", () => {
         },
       ]);
 
-      await service.unlock("owner-1", "trip-1");
+      await service.unlock("owner-1", req, "trip-1");
       await flush();
 
       const recipients = notifications.send.mock.calls.map(
@@ -1167,13 +1176,13 @@ describe("TripsService", () => {
   });
 
   describe("ensureChatRoom", () => {
-    it("refuses a non-member", async () => {
+    it("is a 404 for a non-member (the trip is not revealed)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue(null);
 
       await expect(
         service.ensureChatRoom(member, req, "trip-1"),
-      ).rejects.toThrow(ForbiddenException);
+      ).rejects.toThrow(NotFoundException);
     });
 
     it("opens the room for any member, owned by the trip's creator", async () => {
@@ -1208,7 +1217,7 @@ describe("TripsService", () => {
         name: "Winter trip",
       } as never);
 
-      const result = await service.rename("owner-1", "trip-1", {
+      const result = await service.rename("owner-1", req, "trip-1", {
         name: "Winter trip",
       });
 
@@ -1221,9 +1230,11 @@ describe("TripsService", () => {
 
     it("denies renaming to a non-owner", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      // A member: may see the trip, may not manage it.
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
 
       await expect(
-        service.rename("member-1", "trip-1", { name: "Hijacked" }),
+        service.rename("member-1", req, "trip-1", { name: "Hijacked" }),
       ).rejects.toThrow(ForbiddenException);
       expect(prisma.trip.update).not.toHaveBeenCalled();
     });
@@ -1274,8 +1285,20 @@ describe("TripsService", () => {
       expect(prisma.trip.delete).toHaveBeenCalled();
     });
 
+    it("is a 404 for an outsider renaming (the trip is not revealed)", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(
+        service.rename("stranger-1", req, "trip-1", { name: "Hijacked" }),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+
     it("denies deleting to a non-owner", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      // A member: may see the trip, may not manage it.
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
 
       await expect(service.delete("member-1", req, "trip-1")).rejects.toThrow(
         ForbiddenException,
@@ -1321,7 +1344,7 @@ describe("TripsService", () => {
         makeTrip({ name: "Winter trip" }) as never,
       );
 
-      await service.rename("owner-1", "trip-1", { name: "Winter trip" });
+      await service.rename("owner-1", req, "trip-1", { name: "Winter trip" });
       await flush();
 
       expect(realtime.openRoom).toHaveBeenCalledWith({
@@ -1458,12 +1481,12 @@ describe("TripsService", () => {
       expect(result[0]?.owner).toBe(true);
     });
 
-    it("denies viewing the access roster to a non-member", async () => {
+    it("is a 404 for viewing the access roster to a non-member (the trip is not revealed)", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.checkAccess.mockResolvedValue(null);
 
       await expect(service.listAccess(member, req, "trip-1")).rejects.toThrow(
-        ForbiddenException,
+        NotFoundException,
       );
     });
 
@@ -1488,6 +1511,8 @@ describe("TripsService", () => {
 
     it("denies revoking to a non-owner", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      // A member: may see the trip, may not manage it.
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
 
       await expect(
         service.revokeAccess("member-1", req, "trip-1", "share-1"),
@@ -1566,7 +1591,7 @@ describe("TripsService", () => {
           },
         ]);
 
-        const result = await service.startRunoff("owner-1", "trip-1", {
+        const result = await service.startRunoff("owner-1", req, "trip-1", {
           proposalIds: finalists,
         });
         await flush();
@@ -1593,9 +1618,13 @@ describe("TripsService", () => {
 
       it("is the owner's call", async () => {
         prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+        // A member: may see the trip, may not manage it.
+        sharing.checkAccess.mockResolvedValue({ read: true, write: true });
 
         await expect(
-          service.startRunoff("member-1", "trip-1", { proposalIds: finalists }),
+          service.startRunoff("member-1", req, "trip-1", {
+            proposalIds: finalists,
+          }),
         ).rejects.toThrow(ForbiddenException);
       });
 
@@ -1607,7 +1636,7 @@ describe("TripsService", () => {
           );
 
           await expect(
-            service.startRunoff("owner-1", "trip-1", {
+            service.startRunoff("owner-1", req, "trip-1", {
               proposalIds: finalists,
             }),
           ).rejects.toThrow(ConflictException);
@@ -1619,7 +1648,7 @@ describe("TripsService", () => {
         prisma.proposal.count.mockResolvedValue(1);
 
         await expect(
-          service.startRunoff("owner-1", "trip-1", {
+          service.startRunoff("owner-1", req, "trip-1", {
             proposalIds: ["proposal-1", "elsewhere"],
           }),
         ).rejects.toThrow(BadRequestException);
@@ -1753,7 +1782,7 @@ describe("TripsService", () => {
         );
 
         await expect(
-          service.lock("owner-1", "trip-1", { proposalId: "proposal-3" }),
+          service.lock("owner-1", req, "trip-1", { proposalId: "proposal-3" }),
         ).rejects.toThrow(BadRequestException);
         expect(prisma.trip.update).not.toHaveBeenCalled();
       });
@@ -1772,7 +1801,9 @@ describe("TripsService", () => {
           }) as never,
         );
 
-        await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+        await service.lock("owner-1", req, "trip-1", {
+          proposalId: "proposal-1",
+        });
 
         expect(prisma.trip.update).toHaveBeenCalledWith({
           where: { id: "trip-1" },
@@ -1787,7 +1818,7 @@ describe("TripsService", () => {
         );
         prisma.$transaction.mockResolvedValue([{}, {}, makeTrip()] as never);
 
-        await service.unlock("owner-1", "trip-1");
+        await service.unlock("owner-1", req, "trip-1");
 
         expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
           where: { tripId: "trip-1" },
@@ -1808,7 +1839,7 @@ describe("TripsService", () => {
         );
         prisma.$transaction.mockResolvedValue([] as never);
 
-        await service.cancelRunoff("owner-1", "trip-1");
+        await service.cancelRunoff("owner-1", req, "trip-1");
 
         expect(prisma.trip.update).toHaveBeenCalledWith({
           where: { id: "trip-1" },
@@ -1825,9 +1856,9 @@ describe("TripsService", () => {
       it("needs a runoff to cancel", async () => {
         prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
 
-        await expect(service.cancelRunoff("owner-1", "trip-1")).rejects.toThrow(
-          ConflictException,
-        );
+        await expect(
+          service.cancelRunoff("owner-1", req, "trip-1"),
+        ).rejects.toThrow(ConflictException);
       });
     });
 
@@ -1975,7 +2006,9 @@ describe("TripsService", () => {
         makeTrip({ status: "LOCKED", lockedProposalId: "proposal-1" }) as never,
       );
 
-      await service.lock("owner-1", "trip-1", { proposalId: "proposal-1" });
+      await service.lock("owner-1", req, "trip-1", {
+        proposalId: "proposal-1",
+      });
 
       expect(published).toEqual([
         {

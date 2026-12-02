@@ -455,8 +455,24 @@ npm ci
 npm run lint:check && npm run typecheck && npm run format:check && npm test
 ```
 
-The same checks run in CI on every pull request. The tests need no database or
+The same checks run in CI on every pull request. These tests need no database or
 broker.
+
+```bash
+npm run test:integration
+```
+
+The integration suites in `test/integration` need Docker: they start MySQL and
+RabbitMQ (the production images) with
+[`@janikgeist/nexus-testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
+and run the real app against them. What lives in other services is a stand-in:
+nexus-sharing (membership, with its rules), nexus-files, nexus-realtime,
+nexus-user and the geocoder. They check every trip route as an outsider (404,
+the trip is not revealed) and as a read-only member (403 for changes; comments
+are allowed), with nothing changed either way (a new route without an entry in
+`ownership.int-spec.ts` fails). They also check that the migrations apply as a
+production service user and match `schema.prisma`, and the file and user
+cleanup consumers. CI runs them in their own job.
 
 `npm run build:destination-data` regenerates the country and airport datasets
 (see [Destination info](#destination-info-distance-nearest-airport-and-a-flight-search-link)).

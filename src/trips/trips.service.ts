@@ -244,8 +244,8 @@ export class TripsService {
     tripId: string,
   ): Promise<{ chatRoomId: string | null }> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
 
     const { trip: updated } = await this.provisionTrip(trip);
     return { chatRoomId: updated.chatRoomId };
@@ -319,8 +319,8 @@ export class TripsService {
     }
 
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
 
     const proposals = await this.prisma.proposal.findMany({
       where: { tripId },
@@ -361,10 +361,11 @@ export class TripsService {
 
   async rename(
     ownerUserId: string,
+    req: Request,
     tripId: string,
     dto: UpdateTripDto,
   ): Promise<Trip> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: { name: dto.name },
@@ -402,7 +403,7 @@ export class TripsService {
     req: Request,
     tripId: string,
   ): Promise<void> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
 
     let members: TripMember[] = [];
     try {
@@ -461,10 +462,11 @@ export class TripsService {
 
   async updateSettings(
     ownerUserId: string,
+    req: Request,
     tripId: string,
     dto: UpdateTripSettingsDto,
   ): Promise<Trip> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     const updated = await this.prisma.trip.update({
       where: { id: trip.id },
       data: {
@@ -491,10 +493,11 @@ export class TripsService {
 
   async lock(
     ownerUserId: string,
+    req: Request,
     tripId: string,
     dto: LockTripDto,
   ): Promise<Trip> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     const proposal = await this.prisma.proposal.findUnique({
       where: { id: dto.proposalId },
     });
@@ -531,8 +534,12 @@ export class TripsService {
     return updated;
   }
 
-  async unlock(ownerUserId: string, tripId: string): Promise<Trip> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+  async unlock(
+    ownerUserId: string,
+    req: Request,
+    tripId: string,
+  ): Promise<Trip> {
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     // A reopened trip starts clean: any runoff that led to the lock is over.
     const [, , updated] = await this.prisma.$transaction([
       this.prisma.runoffVote.deleteMany({ where: { tripId: trip.id } }),
@@ -569,10 +576,11 @@ export class TripsService {
    */
   async startRunoff(
     ownerUserId: string,
+    req: Request,
     tripId: string,
     dto: StartRunoffDto,
   ): Promise<Trip> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     this.assertPlanning(trip);
 
     const found = await this.prisma.proposal.count({
@@ -618,8 +626,12 @@ export class TripsService {
     return updated;
   }
 
-  async cancelRunoff(ownerUserId: string, tripId: string): Promise<void> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+  async cancelRunoff(
+    ownerUserId: string,
+    req: Request,
+    tripId: string,
+  ): Promise<void> {
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     this.assertInRunoff(trip);
 
     await this.prisma.$transaction([
@@ -648,8 +660,9 @@ export class TripsService {
     dto: CastRunoffVoteDto,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access?.write)
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    if (!access.write)
       throw new ForbiddenException("No write access to this trip");
     this.assertInRunoff(trip);
 
@@ -684,8 +697,9 @@ export class TripsService {
     tripId: string,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access?.write)
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    if (!access.write)
       throw new ForbiddenException("No write access to this trip");
     this.assertInRunoff(trip);
 
@@ -706,8 +720,9 @@ export class TripsService {
     dto: CreateProposalDto,
   ) {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access?.write)
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    if (!access.write)
       throw new ForbiddenException("No write access to this trip");
     this.assertPlanning(trip);
 
@@ -764,8 +779,8 @@ export class TripsService {
     proposalId: string,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     this.assertPlanning(trip);
 
     const proposal = await this.getProposalOr404(tripId, proposalId);
@@ -792,8 +807,9 @@ export class TripsService {
     dto: CastVoteDto,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access?.write)
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    if (!access.write)
       throw new ForbiddenException("No write access to this trip");
     this.assertPlanning(trip);
     await this.getProposalOr404(tripId, proposalId);
@@ -820,8 +836,9 @@ export class TripsService {
     proposalId: string,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access?.write)
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    if (!access.write)
       throw new ForbiddenException("No write access to this trip");
     this.assertPlanning(trip);
     await this.getProposalOr404(tripId, proposalId);
@@ -851,8 +868,8 @@ export class TripsService {
     dto: CreateCommentDto,
   ): Promise<CommentView> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     const proposal = await this.getProposalOr404(tripId, proposalId);
 
     const body = dto.body?.trim() ?? "";
@@ -977,8 +994,8 @@ export class TripsService {
     proposalId: string,
   ): Promise<CommentView[]> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     await this.getProposalOr404(tripId, proposalId);
 
     const comments = await this.prisma.comment.findMany({
@@ -1008,8 +1025,8 @@ export class TripsService {
     attachmentId: string,
   ): Promise<AttachmentContent> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     await this.getProposalOr404(tripId, proposalId);
 
     const attachment = await this.prisma.commentAttachment.findUnique({
@@ -1056,8 +1073,8 @@ export class TripsService {
     linkId: string,
   ): Promise<PreviewImage> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     await this.getProposalOr404(tripId, proposalId);
 
     const link = await this.prisma.commentLink.findUnique({
@@ -1116,8 +1133,8 @@ export class TripsService {
     commentId: string,
   ): Promise<void> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
 
     const comment = await this.prisma.comment.findUnique({
       where: { id: commentId },
@@ -1148,8 +1165,8 @@ export class TripsService {
     tripId: string,
   ): Promise<TripMember[]> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
 
     // A real user is asking, so let nexus-sharing authorise it from their own
     // session rather than spending a service token on it.
@@ -1188,7 +1205,7 @@ export class TripsService {
     tripId: string,
     shareId: string,
   ): Promise<void> {
-    const trip = await this.getOwnedTrip(ownerUserId, tripId);
+    const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
     const share = await this.sharing.getShare(req, shareId);
     if (
       !share ||
@@ -1245,18 +1262,18 @@ export class TripsService {
     tripId: string,
   ): Promise<Access> {
     const trip = await this.getTripOr404(tripId);
-    const access = await this.authorize(identity, req, trip);
-    if (!access) throw new ForbiddenException("Not a member of this trip");
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
     return access;
   }
 
   /** Owner has full access; anyone else needs an active nexus-sharing Share. */
   private async authorize(
-    identity: Identity,
+    userId: string,
     req: Request,
     trip: Trip,
   ): Promise<Access | null> {
-    if (trip.createdBy === identity.userId) return { owner: true, write: true };
+    if (trip.createdBy === userId) return { owner: true, write: true };
     const permissions = await this.sharing.checkAccess(req, trip.id);
     if (!permissions) return null;
     return { owner: false, write: permissions.write };
@@ -1268,15 +1285,22 @@ export class TripsService {
     return trip;
   }
 
+  /**
+   * The trip, if this user owns it. A member may see the trip but not manage
+   * it (403); anyone else gets the same 404 as for a trip that doesn't exist,
+   * so trip ids can't be probed.
+   */
   private async getOwnedTrip(
     ownerUserId: string,
+    req: Request,
     tripId: string,
   ): Promise<Trip> {
     const trip = await this.getTripOr404(tripId);
-    if (trip.createdBy !== ownerUserId) {
-      throw new ForbiddenException("Only the trip owner can do this");
+    if (trip.createdBy === ownerUserId) return trip;
+    if (!(await this.authorize(ownerUserId, req, trip))) {
+      throw new NotFoundException("Trip not found");
     }
-    return trip;
+    throw new ForbiddenException("Only the trip owner can do this");
   }
 
   /**
