@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-02
+
 ### Fixed
 
 - Someone who isn't on a trip gets a 404 for it, as if it didn't exist, instead of a 403 that confirmed it does; members still get a 403 for what their access doesn't allow
@@ -141,7 +143,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.0...v1.6.1
