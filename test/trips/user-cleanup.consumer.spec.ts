@@ -5,7 +5,7 @@ import type {
   ReceivedMessage,
 } from "@janikgeist/nexus-messaging";
 import { PoisonMessageError } from "@janikgeist/nexus-messaging";
-import type { PrismaService } from "../../src/prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 import type { TripEventBus } from "../../src/live/trip-events";
 import {
   DELETED_USER_ID,
@@ -15,37 +15,44 @@ import {
 } from "../../src/trips/user-cleanup.consumer";
 
 describe("UserCleanupConsumer", () => {
-  let prisma: DeepMockProxy<PrismaService>;
+  let tx: DeepMockProxy<Prisma.TransactionClient>;
   let live: { emit: jest.Mock };
-  let definition: ConsumerDefinition<UserDeleted>;
+  let definition: ConsumerDefinition<UserDeleted, Prisma.TransactionClient>;
+  let afterCommit: Array<() => void | Promise<void>>;
 
   beforeEach(async () => {
-    prisma = mockDeep<PrismaService>();
-    prisma.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) =>
-      fn(prisma)) as never);
-    prisma.trip.findMany.mockResolvedValue([
+    tx = mockDeep<Prisma.TransactionClient>();
+    tx.trip.findMany.mockResolvedValue([
       { id: "trip-1" },
       { id: "trip-2" },
     ] as never);
-    prisma.trip.deleteMany.mockResolvedValue({ count: 2 });
-    prisma.vote.deleteMany.mockResolvedValue({ count: 3 });
-    prisma.runoffVote.deleteMany.mockResolvedValue({ count: 1 });
-    prisma.proposal.updateMany.mockResolvedValue({ count: 2 });
-    prisma.comment.updateMany.mockResolvedValue({ count: 4 });
+    tx.trip.deleteMany.mockResolvedValue({ count: 2 });
+    tx.vote.deleteMany.mockResolvedValue({ count: 3 });
+    tx.runoffVote.deleteMany.mockResolvedValue({ count: 1 });
+    tx.proposal.updateMany.mockResolvedValue({ count: 2 });
+    tx.comment.updateMany.mockResolvedValue({ count: 4 });
     live = { emit: jest.fn() };
     const consumers = {
-      register: jest.fn(async (d: ConsumerDefinition<UserDeleted>) => {
-        definition = d;
-      }),
+      register: jest.fn(
+        async (
+          d: ConsumerDefinition<UserDeleted, Prisma.TransactionClient>,
+        ) => {
+          definition = d;
+        },
+      ),
     } as unknown as MessageConsumers;
     await new UserCleanupConsumer(
       consumers,
-      prisma as unknown as PrismaService,
       live as unknown as TripEventBus,
     ).onModuleInit();
+    afterCommit = [];
     await definition.handle({
       data: { userId: "sub-1" },
-    } as ReceivedMessage<UserDeleted>);
+      tx: tx as Prisma.TransactionClient,
+      afterCommit: (fn) => {
+        afterCommit.push(fn);
+      },
+    } as ReceivedMessage<UserDeleted, Prisma.TransactionClient>);
   });
 
   it("consumes user.user.deleted on vacations.user-cleanup", () => {
@@ -56,9 +63,12 @@ describe("UserCleanupConsumer", () => {
   });
 
   it("deletes the trips they own and tells open viewers", () => {
-    expect(prisma.trip.deleteMany).toHaveBeenCalledWith({
+    expect(tx.trip.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ["trip-1", "trip-2"] } },
     });
+    // Only once the message's transaction has committed.
+    expect(live.emit).not.toHaveBeenCalled();
+    for (const fn of afterCommit) void fn();
     expect(live.emit).toHaveBeenCalledWith("trip-1", {
       type: "trip.deleted",
       actorUserId: DELETED_USER_ID,
@@ -67,20 +77,20 @@ describe("UserCleanupConsumer", () => {
   });
 
   it("removes their votes", () => {
-    expect(prisma.vote.deleteMany).toHaveBeenCalledWith({
+    expect(tx.vote.deleteMany).toHaveBeenCalledWith({
       where: { userId: "sub-1" },
     });
-    expect(prisma.runoffVote.deleteMany).toHaveBeenCalledWith({
+    expect(tx.runoffVote.deleteMany).toHaveBeenCalledWith({
       where: { userId: "sub-1" },
     });
   });
 
   it("anonymises their proposals and comments in other trips", () => {
-    expect(prisma.proposal.updateMany).toHaveBeenCalledWith({
+    expect(tx.proposal.updateMany).toHaveBeenCalledWith({
       where: { createdBy: "sub-1" },
       data: { createdBy: DELETED_USER_ID },
     });
-    expect(prisma.comment.updateMany).toHaveBeenCalledWith({
+    expect(tx.comment.updateMany).toHaveBeenCalledWith({
       where: { userId: "sub-1" },
       data: { userId: DELETED_USER_ID, username: "Deleted user" },
     });

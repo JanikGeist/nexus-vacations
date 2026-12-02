@@ -24,14 +24,12 @@ import { HealthController } from "./health/health.controller";
       outbox: {
         inject: [PrismaService],
         useFactory: (prisma: PrismaService) =>
-          prismaOutboxStore<Prisma.TransactionClient>(
-            (tx) => (tx ?? prisma).outboxMessage,
-          ),
+          prismaOutboxStore<Prisma.TransactionClient>(prisma),
       },
       idempotency: {
         inject: [PrismaService],
         useFactory: (prisma: PrismaService) =>
-          prismaIdempotencyStore(() => prisma.processedMessage),
+          prismaIdempotencyStore<Prisma.TransactionClient>(prisma),
       },
     }),
     SharingModule,

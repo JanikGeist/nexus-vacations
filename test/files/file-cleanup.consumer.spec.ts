@@ -10,26 +10,25 @@ import {
   toFileDeleted,
   type FileDeleted,
 } from "../../src/files/file-cleanup.consumer";
-import type { PrismaService } from "../../src/prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 
 describe("FileCleanupConsumer", () => {
-  let prisma: DeepMockProxy<PrismaService>;
-  let definition: ConsumerDefinition<FileDeleted>;
+  let tx: DeepMockProxy<Prisma.TransactionClient>;
+  let definition: ConsumerDefinition<FileDeleted, Prisma.TransactionClient>;
   let consumer: FileCleanupConsumer;
 
   beforeEach(async () => {
-    prisma = mockDeep<PrismaService>();
-    prisma.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) =>
-      fn(prisma)) as never);
+    tx = mockDeep<Prisma.TransactionClient>();
     const consumers = {
-      register: jest.fn(async (d: ConsumerDefinition<FileDeleted>) => {
-        definition = d;
-      }),
+      register: jest.fn(
+        async (
+          d: ConsumerDefinition<FileDeleted, Prisma.TransactionClient>,
+        ) => {
+          definition = d;
+        },
+      ),
     } as unknown as MessageConsumers;
-    consumer = new FileCleanupConsumer(
-      consumers,
-      prisma as unknown as PrismaService,
-    );
+    consumer = new FileCleanupConsumer(consumers);
     await consumer.onModuleInit();
   });
 
@@ -41,23 +40,24 @@ describe("FileCleanupConsumer", () => {
   });
 
   it("removes the attachments and any comment left empty", async () => {
-    prisma.commentAttachment.findMany.mockResolvedValue([
+    tx.commentAttachment.findMany.mockResolvedValue([
       { commentId: "c1" },
       { commentId: "c1" },
       { commentId: "c2" },
     ] as never);
-    prisma.commentAttachment.deleteMany.mockResolvedValue({ count: 3 });
-    prisma.comment.deleteMany.mockResolvedValue({ count: 1 });
+    tx.commentAttachment.deleteMany.mockResolvedValue({ count: 3 });
+    tx.comment.deleteMany.mockResolvedValue({ count: 1 });
 
     await definition.handle({
       data: { fileId: "file-1", ownerUserId: "o" },
-    } as ReceivedMessage<FileDeleted>);
+      tx: tx as Prisma.TransactionClient,
+    } as ReceivedMessage<FileDeleted, Prisma.TransactionClient>);
 
-    expect(prisma.commentAttachment.deleteMany).toHaveBeenCalledWith({
+    expect(tx.commentAttachment.deleteMany).toHaveBeenCalledWith({
       where: { fileId: "file-1" },
     });
     // Only comments that are now empty: no text, no attachments, no link cards.
-    expect(prisma.comment.deleteMany).toHaveBeenCalledWith({
+    expect(tx.comment.deleteMany).toHaveBeenCalledWith({
       where: {
         id: { in: ["c1", "c2"] },
         body: "",
@@ -68,14 +68,14 @@ describe("FileCleanupConsumer", () => {
   });
 
   it("does nothing for a file no comment uses", async () => {
-    prisma.commentAttachment.findMany.mockResolvedValue([]);
+    tx.commentAttachment.findMany.mockResolvedValue([]);
 
-    await expect(consumer.removeFile("other")).resolves.toEqual({
+    await expect(consumer.removeFile(tx, "other")).resolves.toEqual({
       attachments: 0,
       comments: 0,
     });
-    expect(prisma.commentAttachment.deleteMany).not.toHaveBeenCalled();
-    expect(prisma.comment.deleteMany).not.toHaveBeenCalled();
+    expect(tx.commentAttachment.deleteMany).not.toHaveBeenCalled();
+    expect(tx.comment.deleteMany).not.toHaveBeenCalled();
   });
 
   it("parks an event without a fileId", () => {

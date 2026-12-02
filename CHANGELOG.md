@@ -6,12 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-02
+
 ### Fixed
 
 - Someone who isn't on a trip gets a 404 for it, as if it didn't exist, instead of a 403 that confirmed it does; members still get a 403 for what their access doesn't allow
 
 ### Changed
 
+- Broker messages are handled once: a consumer's database changes and the record that it handled the message commit in one transaction, and at most two are handled at a time
+- The outbox no longer stalls on a message the broker refuses (e.g. a command no service consumes): it is retried with a growing delay and parked after 5 attempts while later messages keep flowing; two instances never publish the same message
+- The push to a proposal's author about a new comment is stored together with the comment: both happen, or neither
 - Releases are built once in CI and deployed by image digest: the VPS no longer builds, the migration runs before the swap, and a failed smoke test rolls back to the previous release (also by hand with the Rollback workflow)
 
 ## [1.7.1] - 2026-12-01
@@ -138,7 +143,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.6.0...v1.6.1
