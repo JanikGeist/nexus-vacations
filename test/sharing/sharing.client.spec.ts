@@ -50,6 +50,21 @@ describe("SharingClient owner of record", () => {
       /nexus-sharing responded 403/,
     );
   });
+
+  it("ends every share on a trip in one call with its own token", async () => {
+    await client.revokeAllForTrip("trip-1");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/internal\/resources\/shares$/);
+    expect(init.method).toBe("DELETE");
+    expect(tokens.audienceOf(init.headers)).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(init.headers)).toBeUndefined();
+    expect(JSON.parse(init.body as string)).toEqual({
+      resourceType: "trip",
+      resourceId: "trip-1",
+    });
+  });
 });
 
 describe("SharingClient.checkAccess", () => {

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- A trip member's access is checked with nexus-sharing once a minute instead of on every request; a refusal is never kept, and removing a member (here or anywhere nexus-sharing reports it) takes effect at once
+- Deleting a trip ends all of its shares in one call to nexus-sharing instead of one per member, and still does when the member list can't be loaded
 - A trip's proposals and a proposal's comments are read in order from an index, and deleting a user no longer scans the votes, comments and proposals tables; a redundant index is dropped
 
 ## [1.8.0] - 2026-12-02
