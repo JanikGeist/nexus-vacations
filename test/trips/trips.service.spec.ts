@@ -17,6 +17,7 @@ import { UserClient } from "../../src/user/user.client";
 import { FilesClient } from "../../src/files/files.client";
 import { LinkPreviewService } from "../../src/link-preview/link-preview.service";
 import { TripEventBus, type TripEvent } from "../../src/live/trip-events";
+import { TripAccessCache } from "../../src/trips/trip-access.cache";
 import type { Identity } from "@janikgeist/nexus-authz";
 
 /** Flush the microtask queue so fire-and-forget notification chains settle. */
@@ -149,8 +150,10 @@ describe("TripsService", () => {
   // Real, not mocked: the bus is a pure in-process emitter with no I/O, so
   // using it directly lets a test assert on what subscribers actually receive.
   let live: TripEventBus;
+  let accessCache: TripAccessCache;
 
   beforeEach(() => {
+    accessCache = new TripAccessCache();
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
     realtime = mockDeep<RealtimeClient>();
@@ -178,7 +181,78 @@ describe("TripsService", () => {
       linkPreviews,
       live,
       realtime,
+      accessCache,
     );
+  });
+
+  describe("membership cache", () => {
+    beforeEach(() => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+    });
+
+    afterEach(() => jest.useRealTimers());
+
+    it("asks nexus-sharing once for a member's repeated requests", async () => {
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+
+      await service.assertMember(member, req, "trip-1");
+      const second = await service.assertMember(member, req, "trip-1");
+
+      expect(second).toEqual({ owner: false, write: true });
+      expect(sharing.checkAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it("never caches a refusal", async () => {
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(service.assertMember(member, req, "trip-1")).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.assertMember(member, req, "trip-1")).rejects.toThrow(
+        NotFoundException,
+      );
+
+      expect(sharing.checkAccess).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks again once the minute is up", async () => {
+      jest.useFakeTimers({ now: 1_000 });
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+
+      await service.assertMember(member, req, "trip-1");
+      jest.setSystemTime(1_000 + 60_000);
+      await service.assertMember(member, req, "trip-1");
+
+      expect(sharing.checkAccess).toHaveBeenCalledTimes(2);
+    });
+
+    it("drops the revoked member's answer when the owner revokes them", async () => {
+      sharing.checkAccess
+        .mockResolvedValueOnce({ read: true, write: true })
+        .mockResolvedValueOnce(null);
+      sharing.getShare.mockResolvedValue({
+        id: "share-1",
+        resourceType: "trip",
+        resourceId: "trip-1",
+        granteeUserId: "member-1",
+        granteeUsername: "member",
+      });
+
+      await service.assertMember(member, req, "trip-1");
+      await service.revokeAccess("owner-1", req, "trip-1", "share-1");
+
+      await expect(service.assertMember(member, req, "trip-1")).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it("drops every answer on the trip when it is deleted", async () => {
+      accessCache.set("trip-1", "member-1", { read: true, write: true });
+
+      await service.delete("owner-1", req, "trip-1");
+
+      expect(accessCache.get("trip-1", "member-1")).toBeUndefined();
+    });
   });
 
   describe("createProposal", () => {
@@ -1282,8 +1356,10 @@ describe("TripsService", () => {
       await service.delete("owner-1", req, "trip-1");
       await flush();
 
-      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-1");
-      expect(sharing.revokeShare).toHaveBeenCalledWith(req, "share-2");
+      // One call for all of them, not one per member.
+      expect(sharing.revokeAllForTrip).toHaveBeenCalledTimes(1);
+      expect(sharing.revokeAllForTrip).toHaveBeenCalledWith("trip-1");
+      expect(sharing.revokeShare).not.toHaveBeenCalled();
       expect(prisma.trip.delete).toHaveBeenCalledWith({
         where: { id: "trip-1" },
       });
@@ -1299,11 +1375,25 @@ describe("TripsService", () => {
       sharing.listMembersAsService.mockRejectedValue(
         new Error("nexus-sharing down"),
       );
+      sharing.revokeAllForTrip.mockRejectedValue(
+        new Error("nexus-sharing down"),
+      );
 
       await expect(
         service.delete("owner-1", req, "trip-1"),
       ).resolves.toBeUndefined();
       expect(prisma.trip.delete).toHaveBeenCalled();
+    });
+
+    it("still revokes every share when the member listing fails", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.listMembersAsService.mockRejectedValue(
+        new Error("nexus-sharing hiccup"),
+      );
+
+      await service.delete("owner-1", req, "trip-1");
+
+      expect(sharing.revokeAllForTrip).toHaveBeenCalledWith("trip-1");
     });
 
     it("is a 404 for an outsider renaming (the trip is not revealed)", async () => {
