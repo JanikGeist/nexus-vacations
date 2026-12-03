@@ -57,6 +57,7 @@ export class FakeTripSharing implements Pick<
   | "listMembersAsService"
   | "getShare"
   | "revokeShare"
+  | "revokeAllForTrip"
   | "setResourceOwner"
   | "clearResourceOwner"
 > {
@@ -137,6 +138,13 @@ export class FakeTripSharing implements Pick<
       return Promise.reject(new Error("nexus-sharing responded 404"));
     }
     this.shares.delete(shareId);
+    return Promise.resolve();
+  }
+
+  revokeAllForTrip(tripId: string): Promise<void> {
+    for (const [id, share] of this.shares) {
+      if (share.tripId === tripId) this.shares.delete(id);
+    }
     return Promise.resolve();
   }
 

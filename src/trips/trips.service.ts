@@ -17,6 +17,7 @@ import {
 } from "../common/page.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeClient } from "../realtime/realtime.client";
+import { TripAccessCache } from "./trip-access.cache";
 import { SharingClient, type TripMember } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
 import { DestinationsService } from "../destinations/destinations.service";
@@ -170,6 +171,7 @@ export class TripsService {
     private readonly linkPreviews: LinkPreviewService,
     private readonly live: TripEventBus,
     private readonly realtime: RealtimeClient,
+    private readonly accessCache: TripAccessCache,
   ) {}
 
   async create(ownerUserId: string, dto: CreateTripDto): Promise<Trip> {
@@ -405,20 +407,26 @@ export class TripsService {
   ): Promise<void> {
     const trip = await this.getOwnedTrip(ownerUserId, req, tripId);
 
+    // Who to tell afterwards; separate from the revoke, so a failed listing
+    // still ends every share.
     let members: TripMember[] = [];
     try {
-      // Service-level: must also catch shares this owner did not create.
       members = await this.sharing.listMembersAsService(trip.id);
-      for (const member of members) {
-        // Only share-backed members can be revoked; an owner entry carries no
-        // shareId because ownership is not a grant.
-        if (member.shareId) await this.sharing.revokeShare(req, member.shareId);
-      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to list members while deleting trip ${trip.id}: ${String(err)}`,
+      );
+    }
+
+    try {
+      // One call for every share, including ones this owner did not create.
+      await this.sharing.revokeAllForTrip(trip.id);
     } catch (err: unknown) {
       this.logger.warn(
         `Failed to revoke shares while deleting trip ${trip.id}: ${String(err)}`,
       );
     }
+    this.accessCache.invalidate(trip.id);
 
     await this.prisma.trip.delete({ where: { id: trip.id } });
 
@@ -1223,6 +1231,8 @@ export class TripsService {
 
     await this.sharing.revokeShare(req, shareId);
 
+    // Before the event, so nobody re-reads the trip on a cached grant.
+    this.accessCache.invalidate(trip.id, share.granteeUserId);
     this.live.emit(trip.id, {
       type: "access.changed",
       actorUserId: ownerUserId,
@@ -1273,15 +1283,22 @@ export class TripsService {
     return access;
   }
 
-  /** Owner has full access; anyone else needs an active nexus-sharing Share. */
+  /**
+   * Owner has full access; anyone else needs an active nexus-sharing Share.
+   * A member's answer is kept for 60 s (TripAccessCache); a refusal never is.
+   */
   private async authorize(
     userId: string,
     req: Request,
     trip: Trip,
   ): Promise<Access | null> {
     if (trip.createdBy === userId) return { owner: true, write: true };
-    const permissions = await this.sharing.checkAccess(req, trip.id);
-    if (!permissions) return null;
+    let permissions = this.accessCache.get(trip.id, userId);
+    if (!permissions) {
+      permissions = (await this.sharing.checkAccess(req, trip.id)) ?? undefined;
+      if (!permissions) return null;
+      this.accessCache.set(trip.id, userId, permissions);
+    }
     return { owner: false, write: permissions.write };
   }
 

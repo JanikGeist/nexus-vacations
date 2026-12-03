@@ -53,8 +53,9 @@ model Proposal {
   comments    Comment[]
   runoffVotes RunoffVote[]
 
-  @@index([tripId])
   @@index([tripId, createdBy])
+  @@index([tripId, createdAt])
+  @@index([createdBy])
   @@map("proposals")
 }
 
@@ -70,6 +71,7 @@ model Vote {
   proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
 
   @@unique([proposalId, userId])
+  @@index([userId])
   @@map("votes")
 }
 
@@ -90,6 +92,7 @@ model RunoffVote {
 
   @@unique([tripId, userId])
   @@index([proposalId])
+  @@index([userId])
   @@map("runoff_votes")
 }
 
@@ -106,7 +109,8 @@ model Comment {
   attachments CommentAttachment[]
   links       CommentLink[]
 
-  @@index([proposalId])
+  @@index([proposalId, createdAt])
+  @@index([userId])
   @@map("comments")
 }
 
