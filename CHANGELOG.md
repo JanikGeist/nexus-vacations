@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- A trip's proposals and a proposal's comments are read in order from an index, and deleting a user no longer scans the votes, comments and proposals tables; a redundant index is dropped
+
 ## [1.8.0] - 2026-12-02
 
 ### Fixed
