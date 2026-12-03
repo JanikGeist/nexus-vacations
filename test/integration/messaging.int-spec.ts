@@ -6,6 +6,7 @@ import {
   DELETED_USER_ID,
   USER_DELETED,
 } from "../../src/trips/user-cleanup.consumer";
+import { SHARE_REVOKED } from "../../src/trips/share-revocations.consumer";
 import {
   ALICE,
   BOB,
@@ -164,7 +165,39 @@ describe("messaging (real RabbitMQ)", () => {
     ).toBe(1);
   });
 
+  it("drops a member's cached trip access when nexus-sharing reports the share revoked", async () => {
+    const t = await trip(ALICE);
+    const shareId = it_.sharing.share(t.trip, BOB);
+    // Bob opens the trip: his membership is now cached for a minute.
+    await http().get(`/${t.trip}`).set(it_.as(BOB)).expect(200);
+
+    // Revoked in nexus-sharing, not through this service.
+    it_.sharing.shares.delete(shareId);
+    await http().get(`/${t.trip}`).set(it_.as(BOB)).expect(200);
+
+    await it_.broker.publishAs(
+      "sharing",
+      EVENTS_EXCHANGE,
+      SHARE_REVOKED,
+      createEnvelope(
+        SHARE_REVOKED,
+        {
+          shareId,
+          resourceType: "trip",
+          resourceId: t.trip,
+          ownerUserId: ALICE,
+          userId: BOB,
+        },
+        "nexus-sharing",
+      ),
+    );
+    await eventually(async () => {
+      await http().get(`/${t.trip}`).set(it_.as(BOB)).expect(404);
+    });
+  });
+
   it.each([
+    [SHARE_REVOKED, "sharing", "vacations.share-revocations.dlq"],
     [USER_DELETED, "user", "vacations.user-cleanup.dlq"],
     [FILE_DELETED, "files", "vacations.file-cleanup.dlq"],
   ])(

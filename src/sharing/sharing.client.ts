@@ -235,6 +235,29 @@ export class SharingClient {
   }
 
   /**
+   * Ends every share on a trip being deleted, in one call, with this service's
+   * own token: nexus-sharing lets the service that owns the trip type do this,
+   * whoever created the shares.
+   */
+  async revokeAllForTrip(tripId: string): Promise<void> {
+    const res = await fetch(`${SHARING_URL}/internal/resources/shares`, {
+      method: "DELETE",
+      headers: {
+        "content-type": "application/json",
+        ...(await this.tokens.authHeader("nexus-sharing")),
+      },
+      body: JSON.stringify({ resourceType: "trip", resourceId: tripId }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+  }
+
+  /**
    * Declares this service the owner of a trip it created.
    *
    * nexus-sharing refuses to create a share for a resource whose owner it was
