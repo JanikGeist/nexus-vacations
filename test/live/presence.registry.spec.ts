@@ -15,7 +15,7 @@ describe("PresenceRegistry", () => {
     userId: string,
     username = userId,
     now = T0,
-  ): void =>
+  ): boolean =>
     registry.join(
       TRIP,
       connectionId,
@@ -28,6 +28,15 @@ describe("PresenceRegistry", () => {
   beforeEach(() => {
     registry = new PresenceRegistry();
     closed = [];
+  });
+
+  it("closeAll ends every stream and refuses later ones", () => {
+    join("c1", "alice");
+    registry.closeAll();
+
+    expect(closed).toEqual(["c1"]);
+    expect(join("c2", "bob")).toBe(false);
+    expect(registry.snapshot(TRIP).map((m) => m.userId)).toEqual(["alice"]);
   });
 
   it("reports a joined member as viewing the trip", () => {

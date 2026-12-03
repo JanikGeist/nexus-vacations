@@ -130,13 +130,15 @@ export class LiveController {
       userId: identity.userId,
     });
 
-    this.live.join(
+    const joined = this.live.join(
       tripId,
       connectionId,
       identity.userId,
       identity.username || identity.userId,
       teardown,
     );
+    // Shutting down: end it now, the client reconnects to the next instance.
+    if (!joined) teardown();
   }
 
   /**
