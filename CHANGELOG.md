@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- A trip stream that opens while the service is shutting down is ended right away, so a restart no longer waits for it until the container is killed
+
 ## [1.8.0] - 2026-12-02
 
 ### Fixed

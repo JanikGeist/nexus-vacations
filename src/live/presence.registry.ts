@@ -57,6 +57,7 @@ export const PRESENCE_TTL_MS = 45_000;
 @Injectable()
 export class PresenceRegistry {
   private readonly trips = new Map<string, Map<string, Connection>>();
+  private closing = false;
 
   join(
     tripId: string,
@@ -65,7 +66,11 @@ export class PresenceRegistry {
     username: string,
     close: () => void,
     now: number = Date.now(),
-  ): void {
+  ): boolean {
+    // A request that was still checking membership when closeAll() ran would
+    // register a stream nobody ends, and the HTTP server would wait for it
+    // until SIGKILL. The caller ends it instead.
+    if (this.closing) return false;
     let connections = this.trips.get(tripId);
     if (!connections) {
       connections = new Map();
@@ -79,6 +84,7 @@ export class PresenceRegistry {
       lastSeen: now,
       close,
     });
+    return true;
   }
 
   /**
@@ -114,6 +120,7 @@ export class PresenceRegistry {
    * into `leave`.
    */
   closeAll(): void {
+    this.closing = true;
     const all = [...this.trips.values()].flatMap((c) => [...c.values()]);
     for (const connection of all) connection.close();
   }

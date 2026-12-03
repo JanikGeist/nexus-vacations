@@ -57,9 +57,11 @@ export class LiveService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     username: string,
     close: () => void,
-  ): void {
-    this.presence.join(tripId, connectionId, userId, username, close);
+  ): boolean {
+    if (!this.presence.join(tripId, connectionId, userId, username, close))
+      return false;
     this.broadcastPresence(tripId);
+    return true;
   }
 
   /** "unknown" tells the caller to make the client reconnect its stream. */

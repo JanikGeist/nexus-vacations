@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { configureApp } from "../../src/app.setup";
 import { LiveController } from "../../src/live/live.controller";
 import { LiveModule } from "../../src/live/live.module";
+import { PresenceRegistry } from "../../src/live/presence.registry";
 import { TripsService } from "../../src/trips/trips.service";
 import { TripEventBus } from "../../src/live/trip-events";
 import { AccessTokenVerifier, OIDC_CONFIG } from "@janikgeist/nexus-authz";
@@ -338,5 +339,38 @@ describe("live channel on shutdown", () => {
     await app.close();
     let done = false;
     while (!done) ({ done } = await reader.read());
+  }, 5000);
+
+  it("ends a stream that opens while the service is shutting down", async () => {
+    const trips = mockDeep<TripsService>();
+    trips.assertMember.mockResolvedValue({ owner: true, write: true });
+    const moduleRef = await Test.createTestingModule({
+      imports: [LiveModule],
+      controllers: [LiveController],
+      providers: [
+        { provide: TripsService, useValue: trips },
+        AccessTokenVerifier,
+        { provide: OIDC_CONFIG, useValue: oidc.config },
+      ],
+    }).compile();
+    const app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.listen(0);
+    const { port } = app.getHttpServer().address() as AddressInfo;
+
+    // closeAll() ran while this request was still checking membership.
+    trips.assertMember.mockImplementation(async () => {
+      app.get(PresenceRegistry).closeAll();
+      return { owner: true, write: true };
+    });
+    const res = await fetch(`http://127.0.0.1:${port}/${TRIP}/events`, {
+      headers: HEADERS,
+    });
+    const reader = res.body!.getReader();
+    let done = false;
+    while (!done) ({ done } = await reader.read());
+
+    expect(app.get(PresenceRegistry).snapshot(TRIP)).toEqual([]);
+    await app.close();
   }, 5000);
 });

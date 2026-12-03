@@ -27,7 +27,7 @@ describe("LiveService", () => {
 
   afterEach(() => service.onModuleDestroy());
 
-  const join = (connectionId: string, userId: string): void =>
+  const join = (connectionId: string, userId: string): boolean =>
     service.join(TRIP, connectionId, userId, userId, () => {});
 
   it("broadcasts the new roster when someone joins", () => {
