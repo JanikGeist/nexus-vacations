@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-04
+
 ### Added
 
 - The OpenAPI document describes the response of the four AI connector tool routes (the trip list, a trip with its proposals and runoff, a proposal's comment summary, the member summary), so the connector can publish each tool's result schema. Responses are unchanged
@@ -169,7 +171,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.0...v1.7.1
