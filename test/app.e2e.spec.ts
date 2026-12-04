@@ -208,4 +208,63 @@ describe("HTTP pipeline (e2e)", () => {
       expect(sharing.setResourceOwner).not.toHaveBeenCalled();
     });
   });
+  describe("GET /:tripId/access/summary", () => {
+    const TRIP = "22222222-2222-4222-8222-222222222222";
+    const ME = "11111111-1111-4111-8111-111111111111";
+
+    it("401s without identity headers", async () => {
+      await request(app.getHttpServer())
+        .get(`/${TRIP}/access/summary`)
+        .expect(401);
+    });
+
+    it("lists the owner and members by username, with no user or share ids", async () => {
+      prisma.trip.findUnique.mockResolvedValue({
+        id: TRIP,
+        name: "Sardinia",
+        createdBy: ME,
+        chatRoomId: null,
+      } as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+      sharing.listMembersAsUser.mockResolvedValue([
+        {
+          shareId: "55555555-5555-4555-8555-555555555555",
+          userId: "66666666-6666-4666-8666-666666666666",
+          username: "mia",
+          write: false,
+          owner: false,
+        },
+      ]);
+
+      const res = await request(app.getHttpServer())
+        .get(`/${TRIP}/access/summary`)
+        .set(IDENTITY)
+        .expect(200);
+
+      expect(res.body).toEqual({
+        items: [
+          { username: "u", role: "owner", canEdit: true },
+          { username: "mia", role: "viewer", canEdit: false },
+        ],
+        nextCursor: null,
+      });
+      const json = JSON.stringify(res.body);
+      expect(json).not.toMatch(/userId|shareId|6666|5555|1111/);
+    });
+
+    it("is a 404 for someone who is not a member of the trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue({
+        id: TRIP,
+        name: "Sardinia",
+        createdBy: "33333333-3333-4333-8333-333333333333",
+        chatRoomId: null,
+      } as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await request(app.getHttpServer())
+        .get(`/${TRIP}/access/summary`)
+        .set(IDENTITY)
+        .expect(404);
+    });
+  });
 });

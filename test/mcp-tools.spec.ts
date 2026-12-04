@@ -58,8 +58,45 @@ describe("MCP tools", () => {
     expect(tools.sort()).toEqual([
       "GET / trips nexus:read",
       "GET /{tripId} trip nexus:read",
-      "GET /{tripId}/access trip_members nexus:read",
+      "GET /{tripId}/access/summary trip_members nexus:read",
     ]);
+  });
+
+  it("keeps the web roster route (with user ids) out of the tools", () => {
+    const op = document.paths["/{tripId}/access"]?.["get"] as object;
+    expect(op).not.toHaveProperty("x-mcp");
+  });
+
+  it("gives the origin parameter its country-code pattern", () => {
+    const op = document.paths["/{tripId}"]?.["get"] as {
+      parameters: { name: string; schema?: { pattern?: string } }[];
+    };
+    const origin = op.parameters.find((p) => p.name === "origin");
+    expect(origin?.schema?.pattern).toBe("^[A-Z]{2}$");
+  });
+
+  it("names only existing tools in tool descriptions, in the underscore form", () => {
+    const own = new Set<string>();
+    const descriptions: string[] = [];
+    for (const item of Object.values(document.paths)) {
+      for (const op of Object.values(item)) {
+        const ext = (
+          op as { "x-mcp"?: { name: string; description?: string } }
+        )["x-mcp"];
+        if (!ext) continue;
+        own.add(`vacations_${ext.name}`);
+        descriptions.push(ext.description ?? "");
+      }
+    }
+    expect(descriptions.length).toBeGreaterThan(0);
+    const known = new Set([...own, "nexus_whoami"]);
+    for (const text of descriptions) {
+      // A dotted source.name reference (the old form) is gone.
+      expect(text).not.toMatch(/\b(?:vacations|nexus|todos|meals)\.[a-z_]+/);
+      for (const ref of text.match(/\b(?:vacations|nexus)_[a-z_]+/g) ?? []) {
+        expect(known).toContain(ref);
+      }
+    }
   });
 
   it("passes the nexus-authz MCP checks", () => {
