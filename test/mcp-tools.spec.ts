@@ -44,7 +44,7 @@ describe("MCP tools", () => {
     await app?.close();
   }, 30_000);
 
-  it("exposes the trip list, a trip and its members, read only", () => {
+  it("exposes the trip list, a trip, its members and a proposal's comments, read only", () => {
     const tools = Object.entries(document.paths).flatMap(([path, item]) =>
       Object.entries(item)
         .filter(([, op]) => op && typeof op === "object" && "x-mcp" in op)
@@ -59,12 +59,27 @@ describe("MCP tools", () => {
       "GET / trips nexus:read",
       "GET /{tripId} trip nexus:read",
       "GET /{tripId}/access/summary trip_members nexus:read",
+      "GET /{tripId}/proposals/{proposalId}/comments/summary proposal_comments nexus:read",
     ]);
   });
 
   it("keeps the web roster route (with user ids) out of the tools", () => {
     const op = document.paths["/{tripId}/access"]?.["get"] as object;
     expect(op).not.toHaveProperty("x-mcp");
+  });
+
+  it("keeps the web comments route (with user ids) out of the tools", () => {
+    const op = document.paths["/{tripId}/proposals/{proposalId}/comments"]?.[
+      "get"
+    ] as object;
+    expect(op).not.toHaveProperty("x-mcp");
+  });
+
+  it("points the trip tool at the comments tool", () => {
+    const op = document.paths["/{tripId}"]?.["get"] as {
+      "x-mcp": { description: string };
+    };
+    expect(op["x-mcp"].description).toContain("vacations_proposal_comments");
   });
 
   it("gives the origin parameter its country-code pattern", () => {

@@ -157,6 +157,19 @@ type ProposalRow = Prisma.ProposalGetPayload<{
   include: typeof proposalInclude;
 }>;
 
+/** A comment as the AI sees it: no user id, no attachment or link ids. */
+export interface CommentSummary {
+  id: string;
+  username: string;
+  text: string;
+  createdAt: Date;
+  /** Attached images; their bytes are not offered to the AI. */
+  photos: number;
+}
+
+/** A thread is long text: a smaller default page than the platform's 50. */
+const COMMENT_SUMMARY_PAGE_SIZE = 20;
+
 export interface TripMemberSummaryList {
   items: {
     username: string;
@@ -1028,6 +1041,37 @@ export class TripsService {
     });
 
     return comments.map((comment) => this.toCommentView(tripId, comment));
+  }
+
+  async listCommentsSummary(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+    proposalId: string,
+    query: PageQueryDto,
+  ): Promise<Page<CommentSummary>> {
+    const trip = await this.getTripOr404(tripId);
+    const access = await this.authorize(identity.userId, req, trip);
+    if (!access) throw new NotFoundException("Trip not found");
+    await this.getProposalOr404(tripId, proposalId);
+
+    const paging = {
+      ...query,
+      limit: query.limit ?? COMMENT_SUMMARY_PAGE_SIZE,
+    };
+    const rows = await this.prisma.comment.findMany({
+      where: { proposalId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      include: { _count: { select: { attachments: true } } },
+      ...pageArgs(paging),
+    });
+    return toPage(rows, paging, (c) => ({
+      id: c.id,
+      username: c.username,
+      text: c.body,
+      createdAt: c.createdAt,
+      photos: c._count.attachments,
+    }));
   }
 
   /**
