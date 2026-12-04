@@ -99,6 +99,10 @@ const ROUTES: Array<[string, (w: World) => { path: string; body?: object }]> = [
     (w) => ({ path: `/${w.trip}/proposals/${w.proposal}/comments` }),
   ],
   [
+    `GET ${P}/comments/summary`,
+    (w) => ({ path: `/${w.trip}/proposals/${w.proposal}/comments/summary` }),
+  ],
+  [
     `DELETE ${C}`,
     (w) => ({
       path: `/${w.trip}/proposals/${w.proposal}/comments/${w.comment}`,
@@ -142,6 +146,7 @@ const CAROL_MAY = new Set([
   // Read-only members take part in the discussion (decided 2026-10-19).
   `POST ${P}/comments`,
   `GET ${P}/comments`,
+  `GET ${P}/comments/summary`,
   `GET ${C}/attachments/{attachmentId}/content`,
   `GET ${C}/links/{linkId}/image`,
   `POST ${T}/chat`,

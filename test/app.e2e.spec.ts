@@ -275,4 +275,110 @@ describe("HTTP pipeline (e2e)", () => {
         .expect(404);
     });
   });
+  describe("GET /:tripId/proposals/:proposalId/comments/summary", () => {
+    const TRIP = "22222222-2222-4222-8222-222222222222";
+    const PROPOSAL = "44444444-4444-4444-8444-444444444444";
+    const ME = "11111111-1111-4111-8111-111111111111";
+    const URL = `/${TRIP}/proposals/${PROPOSAL}/comments/summary`;
+
+    const asMember = () => {
+      prisma.trip.findUnique.mockResolvedValue({
+        id: TRIP,
+        name: "Sardinia",
+        createdBy: ME,
+        chatRoomId: null,
+      } as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: true });
+      prisma.proposal.findUnique.mockResolvedValue({
+        id: PROPOSAL,
+        tripId: TRIP,
+      } as never);
+    };
+
+    it("401s without identity headers", async () => {
+      await request(app.getHttpServer()).get(URL).expect(401);
+    });
+
+    it("lists username, text and time, without user or attachment ids", async () => {
+      asMember();
+      prisma.comment.findMany.mockResolvedValue([
+        {
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          proposalId: PROPOSAL,
+          userId: "99999999-9999-4999-8999-999999999999",
+          username: "anna",
+          body: "Rome is too hot in July",
+          createdAt: new Date("2026-12-01T10:00:00.000Z"),
+          _count: { attachments: 2 },
+        },
+      ] as never);
+
+      const res = await request(app.getHttpServer())
+        .get(URL)
+        .set(IDENTITY)
+        .expect(200);
+
+      expect(res.body).toEqual({
+        items: [
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            username: "anna",
+            text: "Rome is too hot in July",
+            createdAt: "2026-12-01T10:00:00.000Z",
+            photos: 2,
+          },
+        ],
+        nextCursor: null,
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(/userId|9999|attachments/);
+    });
+
+    it("pages with limit and nextCursor", async () => {
+      asMember();
+      const row = (n: number) => ({
+        id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${n}`,
+        proposalId: PROPOSAL,
+        userId: "99999999-9999-4999-8999-999999999999",
+        username: "anna",
+        body: `c${n}`,
+        createdAt: new Date("2026-12-01T10:00:00.000Z"),
+        _count: { attachments: 0 },
+      });
+      prisma.comment.findMany.mockResolvedValue([
+        row(1),
+        row(2),
+        row(3),
+      ] as never);
+
+      const res = await request(app.getHttpServer())
+        .get(`${URL}?limit=2`)
+        .set(IDENTITY)
+        .expect(200);
+
+      expect(res.body.items).toHaveLength(2);
+      expect(res.body.nextCursor).toBe(row(2).id);
+      expect(prisma.comment.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ take: 3 }),
+      );
+    });
+
+    it("rejects a limit above 200", async () => {
+      await request(app.getHttpServer())
+        .get(`${URL}?limit=201`)
+        .set(IDENTITY)
+        .expect(400);
+    });
+
+    it("is a 404 for someone who is not a member of the trip", async () => {
+      prisma.trip.findUnique.mockResolvedValue({
+        id: TRIP,
+        name: "Sardinia",
+        createdBy: "33333333-3333-4333-8333-333333333333",
+        chatRoomId: null,
+      } as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await request(app.getHttpServer()).get(URL).set(IDENTITY).expect(404);
+    });
+  });
 });

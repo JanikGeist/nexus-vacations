@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format is based on
 
 - `GET /:tripId/access/summary`: the trip's owner and members as `{ items, nextCursor }` with username, role (owner, editor or viewer) and whether they can edit, and no user or share ids; this is what the AI connector's trip members tool reads
 
+- `GET /:tripId/proposals/:proposalId/comments/summary`: a proposal's comments as `{ items, nextCursor }` (20 per page, `limit` up to 200), oldest first, each with id, author username, text, time and photo count, and no user or attachment ids; the AI connector's `vacations_proposal_comments` tool reads it, so "what did Anna say about Rome?" works. Trips stay read-only for the connector
+
 ### Changed
 
 - The AI connector's trip tools name each other as `vacations_trips` and `vacations_trip_members` (underscore instead of dot), and the trip tool's description no longer promises notes
