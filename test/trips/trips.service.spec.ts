@@ -1601,6 +1601,49 @@ describe("TripsService", () => {
       );
     });
 
+    it("summarises the roster without any user or share id", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue({ read: true, write: false });
+      users.findUsername.mockResolvedValue("owner");
+      sharing.listMembersAsUser.mockResolvedValue([
+        {
+          shareId: "share-1",
+          userId: "member-1",
+          username: "member",
+          write: false,
+          owner: false,
+        },
+        {
+          shareId: "share-2",
+          userId: "member-2",
+          username: "editor",
+          write: true,
+          owner: false,
+        },
+      ]);
+
+      const result = await service.listAccessSummary(member, req, "trip-1");
+
+      expect(result).toEqual({
+        items: [
+          { username: "owner", role: "owner", canEdit: true },
+          { username: "member", role: "viewer", canEdit: false },
+          { username: "editor", role: "editor", canEdit: true },
+        ],
+        nextCursor: null,
+      });
+      expect(JSON.stringify(result)).not.toMatch(/userId|shareId|-1"|-2"/);
+    });
+
+    it("is a 404 to summarise the roster for a non-member", async () => {
+      prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
+      sharing.checkAccess.mockResolvedValue(null);
+
+      await expect(
+        service.listAccessSummary(member, req, "trip-1"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
     it("lets the owner revoke a share belonging to the trip, and notifies the removed user", async () => {
       prisma.trip.findUnique.mockResolvedValue(makeTrip() as never);
       sharing.getShare.mockResolvedValue({

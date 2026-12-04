@@ -118,6 +118,7 @@ const ROUTES: Array<[string, (w: World) => { path: string; body?: object }]> = [
   ],
   [`POST ${T}/chat`, (w) => ({ path: `/${w.trip}/chat` })],
   [`GET ${T}/access`, (w) => ({ path: `/${w.trip}/access` })],
+  [`GET ${T}/access/summary`, (w) => ({ path: `/${w.trip}/access/summary` })],
   [
     `DELETE ${T}/access/{shareId}`,
     (w) => ({ path: `/${w.trip}/access/${w.share}` }),
@@ -145,6 +146,7 @@ const CAROL_MAY = new Set([
   `GET ${C}/links/{linkId}/image`,
   `POST ${T}/chat`,
   `GET ${T}/access`,
+  `GET ${T}/access/summary`,
   `POST ${T}/presence`,
   `POST ${T}/ping`,
 ]);

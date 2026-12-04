@@ -157,6 +157,15 @@ type ProposalRow = Prisma.ProposalGetPayload<{
   include: typeof proposalInclude;
 }>;
 
+export interface TripMemberSummaryList {
+  items: {
+    username: string;
+    role: "owner" | "editor" | "viewer";
+    canEdit: boolean;
+  }[];
+  nextCursor: null;
+}
+
 @Injectable()
 export class TripsService {
   private readonly logger = new Logger(TripsService.name);
@@ -1206,6 +1215,27 @@ export class TripsService {
     // Guard against a trip that was also shared back to its own owner, which
     // would otherwise list them twice.
     return [owner, ...shared.filter((m) => m.userId !== trip.createdBy)];
+  }
+
+  /**
+   * The roster as the AI connector sees it: the same members as listAccess
+   * (same access check, same sharing call), reduced to username and rights.
+   * No Keycloak ids and no share ids leave the service this way.
+   */
+  async listAccessSummary(
+    identity: Identity,
+    req: Request,
+    tripId: string,
+  ): Promise<TripMemberSummaryList> {
+    const members = await this.listAccess(identity, req, tripId);
+    return {
+      items: members.map((m) => ({
+        username: m.username,
+        role: m.owner ? "owner" : m.write ? "editor" : "viewer",
+        canEdit: m.write,
+      })),
+      nextCursor: null,
+    };
   }
 
   /**
