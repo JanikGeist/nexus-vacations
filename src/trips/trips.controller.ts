@@ -18,7 +18,7 @@ import {
   ForwardedIdentityGuard,
   type Identity,
 } from "@janikgeist/nexus-authz";
-import { ApiParam, ApiQuery } from "@nestjs/swagger";
+import { ApiOkResponse, ApiParam, ApiQuery } from "@nestjs/swagger";
 import { McpTool } from "@janikgeist/nexus-authz/mcp";
 import type { Request, Response } from "express";
 import { PageQueryDto } from "../common/page.dto";
@@ -35,6 +35,12 @@ import { StartRunoffDto } from "./dto/start-runoff.dto";
 import { CastRunoffVoteDto } from "./dto/cast-runoff-vote.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
 import { SearchPlacesDto } from "./dto/search-places.dto";
+import {
+  CommentSummaryPage,
+  TripDetailView,
+  TripListPage,
+  TripMemberSummaryPage,
+} from "./dto/trip-response.dto";
 import {
   ATTACHMENT_ID,
   COMMENT_ID,
@@ -59,6 +65,7 @@ export class TripsController {
   }
 
   @Get()
+  @ApiOkResponse({ type: TripListPage })
   @McpTool({
     name: "trips",
     description:
@@ -100,6 +107,7 @@ export class TripsController {
       "Country code (e.g. DE) to describe travel from instead of the trip's own departure country; changes nothing.",
     schema: { type: "string", pattern: "^[A-Z]{2}$" },
   })
+  @ApiOkResponse({ type: TripDetailView })
   @McpTool({
     name: "trip",
     description:
@@ -272,6 +280,7 @@ export class TripsController {
   @Get(`${TRIP_ID}/proposals/${PROPOSAL_ID}/comments/summary`)
   @ApiParam({ name: "tripId", format: "uuid" })
   @ApiParam({ name: "proposalId", format: "uuid" })
+  @ApiOkResponse({ type: CommentSummaryPage })
   @McpTool({
     name: "proposal_comments",
     description:
@@ -434,6 +443,7 @@ export class TripsController {
   /** The AI's view of the roster: usernames and edit rights, no user or share ids. */
   @Get(`${TRIP_ID}/access/summary`)
   @ApiParam({ name: "tripId", format: "uuid" })
+  @ApiOkResponse({ type: TripMemberSummaryPage })
   @McpTool({
     name: "trip_members",
     description:
