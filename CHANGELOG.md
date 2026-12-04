@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `GET /:tripId/access/summary`: the trip's owner and members as `{ items, nextCursor }` with username, role (owner, editor or viewer) and whether they can edit, and no user or share ids; this is what the AI connector's trip members tool reads
+
+### Changed
+
+- The AI connector's trip tools name each other as `vacations_trips` and `vacations_trip_members` (underscore instead of dot), and the trip tool's description no longer promises notes
+- The AI connector's trip members tool reads the new summary route instead of `GET /:tripId/access`, which the web app keeps using unchanged
+- The `origin` query parameter of `GET /:tripId` is documented as a two-letter upper-case country code (`^[A-Z]{2}$`); anything else was already a 400
+
 ## [1.9.0] - 2026-12-03
 
 ### Changed
