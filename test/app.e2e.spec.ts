@@ -234,6 +234,13 @@ describe("HTTP pipeline (e2e)", () => {
           write: false,
           owner: false,
         },
+        {
+          shareId: "77777777-7777-4777-8777-777777777777",
+          userId: "88888888-8888-4888-8888-888888888888",
+          username: "ben",
+          write: true,
+          owner: false,
+        },
       ]);
 
       const res = await request(app.getHttpServer())
@@ -245,11 +252,12 @@ describe("HTTP pipeline (e2e)", () => {
         items: [
           { username: "u", role: "owner", canEdit: true },
           { username: "mia", role: "viewer", canEdit: false },
+          { username: "ben", role: "editor", canEdit: true },
         ],
         nextCursor: null,
       });
       const json = JSON.stringify(res.body);
-      expect(json).not.toMatch(/userId|shareId|6666|5555|1111/);
+      expect(json).not.toMatch(/userId|shareId|6666|5555|7777|8888|1111/);
     });
 
     it("is a 404 for someone who is not a member of the trip", async () => {
