@@ -2,13 +2,13 @@ import {
   BlockedUrlError,
   UpstreamError,
   safeFetch as sharedSafeFetch,
-} from "@janikgeist/nexus-http/safe-fetch";
+} from "@nexusofconstructs/http/safe-fetch";
 
 /**
  * Fetching a URL a user typed, from inside the Docker network, is the one
  * genuinely dangerous thing this feature does: nexus-user, Keycloak, MySQL,
  * MinIO and every other service are all reachable by name from here. The
- * protection lives in `@janikgeist/nexus-http/safe-fetch` (every redirect hop
+ * protection lives in `@nexusofconstructs/http/safe-fetch` (every redirect hop
  * re-checked, the checked IP address pinned for the connection so DNS
  * rebinding can't swap it, size and time capped); this adapter keeps the
  * link-preview call sites short. Nothing in the link-preview code is allowed

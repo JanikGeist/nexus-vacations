@@ -1,4 +1,4 @@
-import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
+import { fakeServiceTokens } from "@nexusofconstructs/authz/testing";
 import { RealtimeClient } from "../../src/realtime/realtime.client";
 
 const tokens = fakeServiceTokens();

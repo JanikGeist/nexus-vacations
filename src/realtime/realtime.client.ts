@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { ServiceTokenClient } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@nexusofconstructs/authz";
 
 const REALTIME_URL =
   process.env["REALTIME_URL"] ?? "http://nexus-realtime:3000";

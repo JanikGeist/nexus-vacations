@@ -8,8 +8,11 @@ import { LiveModule } from "../../src/live/live.module";
 import { PresenceRegistry } from "../../src/live/presence.registry";
 import { TripsService } from "../../src/trips/trips.service";
 import { TripEventBus } from "../../src/live/trip-events";
-import { AccessTokenVerifier, OIDC_CONFIG } from "@janikgeist/nexus-authz";
-import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
+import { AccessTokenVerifier, OIDC_CONFIG } from "@nexusofconstructs/authz";
+import {
+  createTestOidc,
+  type TestOidc,
+} from "@nexusofconstructs/authz/testing";
 
 const TRIP = "11111111-1111-4111-8111-111111111111";
 let HEADERS: Record<string, string>;

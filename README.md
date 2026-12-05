@@ -437,16 +437,14 @@ RabbitMQ and Keycloak. Then:
 ```bash
 cp .env.example .env    # passwords from the nexus-infra .env
 make -C ../nexus-infra keycloak-service-secret SERVICE=nexus-vacations   # → OIDC_CLIENT_SECRET in .env
-docker compose build    # needs ~/.npm-token, see below
+docker compose build
 docker compose run --rm --no-deps nexus-vacations npx prisma migrate deploy   # the container doesn't migrate on start
 docker compose up -d
 curl http://nexus.localhost/api/vacations/health
 ```
 
-The `@janikgeist/*` packages are installed from GitHub Packages, which needs a
-token even for reading: a classic personal access token with only
-`read:packages`, in `~/.npm-token` for the Docker build and in
-`NODE_AUTH_TOKEN` for `npm ci`.
+The `@nexusofconstructs/*` packages come from the public npm registry, so `npm ci`
+and the Docker build need no token.
 
 ## Tests
 
@@ -464,7 +462,7 @@ npm run test:integration
 
 The integration suites in `test/integration` need Docker: they start MySQL and
 RabbitMQ (the production images) with
-[`@janikgeist/nexus-testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
+[`@nexusofconstructs/testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
 and run the real app against them. What lives in other services is a stand-in:
 nexus-sharing (membership, with its rules), nexus-files, nexus-realtime,
 nexus-user and the geocoder. They check every trip route as an outsider (404,

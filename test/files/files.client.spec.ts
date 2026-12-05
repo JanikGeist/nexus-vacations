@@ -1,4 +1,4 @@
-import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
+import { fakeServiceTokens } from "@nexusofconstructs/authz/testing";
 import { FilesClient } from "../../src/files/files.client";
 
 const tokens = fakeServiceTokens();

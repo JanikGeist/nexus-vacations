@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { type Identity } from "@janikgeist/nexus-authz";
+import { type Identity } from "@nexusofconstructs/authz";
 import type { Request } from "express";
 import type { Prisma, RunoffVote, Trip } from "@prisma/client";
 import {

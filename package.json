@@ -25,13 +25,13 @@
     "backfill:chat": "node dist/scripts/backfill-chat.js"
   },
   "dependencies": {
-    "@janikgeist/nexus-authz": "0.9.0",
-    "@janikgeist/nexus-http": "0.4.0",
-    "@janikgeist/nexus-messaging": "0.2.0",
     "@nestjs/common": "^11.2.7",
     "@nestjs/core": "^11.2.7",
     "@nestjs/platform-express": "^11.2.7",
     "@nestjs/swagger": "^11.4.7",
+    "@nexusofconstructs/authz": "1.0.1",
+    "@nexusofconstructs/http": "1.0.1",
+    "@nexusofconstructs/messaging": "1.0.1",
     "@prisma/client": "^5.19.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
@@ -40,11 +40,11 @@
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
-    "@janikgeist/nexus-config": "0.1.0",
-    "@janikgeist/nexus-testing": "0.1.1",
     "@nestjs/cli": "^11.0.24",
     "@nestjs/schematics": "^11.1.0",
     "@nestjs/testing": "^11.2.7",
+    "@nexusofconstructs/config": "1.0.1",
+    "@nexusofconstructs/testing": "1.0.1",
     "@types/express": "^5.0.3",
     "@types/jest": "^29.5.12",
     "@types/node": "^22.0.0",
@@ -62,5 +62,5 @@
     "world-atlas": "^2.0.2",
     "world-countries": "^5.1.0"
   },
-  "prettier": "@janikgeist/nexus-config/prettier"
+  "prettier": "@nexusofconstructs/config/prettier"
 }

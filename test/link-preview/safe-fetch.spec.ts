@@ -1,4 +1,4 @@
-import * as shared from "@janikgeist/nexus-http/safe-fetch";
+import * as shared from "@nexusofconstructs/http/safe-fetch";
 import {
   BlockedUrlError,
   UpstreamError,
@@ -10,9 +10,9 @@ import {
  * rebinding, size and time caps) is tested in nexus-packages. These tests pin
  * what the adapter adds: the headers and that a non-2xx is an error.
  */
-jest.mock("@janikgeist/nexus-http/safe-fetch", () => {
+jest.mock("@nexusofconstructs/http/safe-fetch", () => {
   const actual = jest.requireActual<typeof shared>(
-    "@janikgeist/nexus-http/safe-fetch",
+    "@nexusofconstructs/http/safe-fetch",
   );
   return { ...actual, safeFetch: jest.fn() };
 });

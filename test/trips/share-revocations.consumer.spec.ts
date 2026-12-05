@@ -1,5 +1,5 @@
-import { PoisonMessageError } from "@janikgeist/nexus-messaging";
-import type { MessageConsumers } from "@janikgeist/nexus-messaging";
+import { PoisonMessageError } from "@nexusofconstructs/messaging";
+import type { MessageConsumers } from "@nexusofconstructs/messaging";
 import {
   ShareRevocationsConsumer,
   toShareRevoked,

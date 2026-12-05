@@ -12,14 +12,14 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
-import { UuidParam } from "@janikgeist/nexus-http";
+import { UuidParam } from "@nexusofconstructs/http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
   type Identity,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { ApiOkResponse, ApiParam, ApiQuery } from "@nestjs/swagger";
-import { McpTool } from "@janikgeist/nexus-authz/mcp";
+import { McpTool } from "@nexusofconstructs/authz/mcp";
 import type { Request, Response } from "express";
 import { PageQueryDto } from "../common/page.dto";
 import { TripsService } from "./trips.service";

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Readable } from "stream";
 import type { ReadableStream as WebReadableStream } from "stream/web";
-import { ServiceTokenClient } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@nexusofconstructs/authz";
 
 const FILES_URL = process.env["FILES_URL"] ?? "http://nexus-files:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
