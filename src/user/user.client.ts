@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { ServiceTokenClient } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@nexusofconstructs/authz";
 
 const USER_URL = process.env["USER_URL"] ?? "http://nexus-user";
 const REQUEST_TIMEOUT_MS = Number.parseInt(

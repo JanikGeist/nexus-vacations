@@ -3,14 +3,14 @@ import { Readable } from "stream";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Request } from "express";
-import { OIDC_CONFIG, type IdentifiedRequest } from "@janikgeist/nexus-authz";
-import { createTestOidc } from "@janikgeist/nexus-authz/testing";
-import { AmqpConnection } from "@janikgeist/nexus-messaging";
+import { OIDC_CONFIG, type IdentifiedRequest } from "@nexusofconstructs/authz";
+import { createTestOidc } from "@nexusofconstructs/authz/testing";
+import { AmqpConnection } from "@nexusofconstructs/messaging";
 import {
   createTestBroker,
   createTestDatabase,
   type TestBroker,
-} from "@janikgeist/nexus-testing";
+} from "@nexusofconstructs/testing";
 import { AppModule } from "../../src/app.module";
 import { configureApp } from "../../src/app.setup";
 import {

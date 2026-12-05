@@ -3,7 +3,7 @@ import type { Request } from "express";
 import {
   ACCESS_TOKEN_HEADER,
   ServiceTokenClient,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(

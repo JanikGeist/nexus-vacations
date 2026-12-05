@@ -15,7 +15,7 @@ import { PrismaClient } from "@prisma/client";
 import {
   ServiceTokenClient,
   resolveAuthzOptions,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { SharingClient } from "../src/sharing/sharing.client";
 
 async function main(): Promise<void> {

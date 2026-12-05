@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import request = require("supertest");
-import { openApiOperations } from "@janikgeist/nexus-testing";
+import { openApiOperations } from "@nexusofconstructs/testing";
 import { ALICE, BOB, CAROL, startApp, type IntegrationApp } from "./harness";
 
 /**

@@ -3,7 +3,7 @@ import {
   EVENTS_EXCHANGE,
   MessageConsumers,
   PoisonMessageError,
-} from "@janikgeist/nexus-messaging";
+} from "@nexusofconstructs/messaging";
 import type { Prisma } from "@prisma/client";
 import { TripEventBus } from "../live/trip-events";
 

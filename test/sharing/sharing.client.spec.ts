@@ -1,6 +1,6 @@
 import { UnauthorizedException } from "@nestjs/common";
 import type { Request } from "express";
-import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
+import { fakeServiceTokens } from "@nexusofconstructs/authz/testing";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient owner of record", () => {
