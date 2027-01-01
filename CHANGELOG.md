@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.10.1] - 2027-01-01
+
 ### Changed
 
 - The shared libraries come from npmjs.com as `@nexusofconstructs/*` 1.0.1 (authz, http, messaging, config, testing) instead of `@janikgeist/nexus-*` on GitHub Packages: `npm ci` and the Docker build need no token, so `.npmrc`, the `npm_token` build secret and the Dependabot registry token are gone (TKT-138)
@@ -176,7 +178,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.7.1...v1.8.0
