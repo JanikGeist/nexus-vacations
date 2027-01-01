@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format is based on
 - The shared libraries come from npmjs.com as `@nexusofconstructs/*` 1.0.1 (authz, http, messaging, config, testing) instead of `@janikgeist/nexus-*` on GitHub Packages: `npm ci` and the Docker build need no token, so `.npmrc`, the `npm_token` build secret and the Dependabot registry token are gone (TKT-138)
 - The shared workflows are pinned to nexus-packages v1.0.1
 
+### Fixed
+
+- The Instagram link preview drops a tag in the caption that is never closed
+
 ## [1.10.0] - 2026-12-04
 
 ### Added

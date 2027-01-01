@@ -54,6 +54,15 @@ describe("parseInstagramEmbed", () => {
     expect(preview?.description).toBe("First line Second line");
   });
 
+  it("drops a tag that is never closed", () => {
+    const preview = parseInstagramEmbed(
+      `<img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/x.jpg">
+       <div class="Caption">Sunset<br /><b>today</b> <script src="x"<div class="CaptionComments"></div></div>`,
+    );
+
+    expect(preview?.description).toBe("Sunset today");
+  });
+
   /** An older embed variant ships the same fields as JSON. */
   it("falls back to the JSON fields when there is no caption markup", () => {
     const preview = parseInstagramEmbed(

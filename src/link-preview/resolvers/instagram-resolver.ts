@@ -129,7 +129,8 @@ function parseCaptionBlock(html: string): string | undefined {
         // Line breaks are the caption's own paragraphing; without this the
         // last word of one line runs into the first of the next.
         .replace(/<br\s*\/?>/gi, " ")
-        .replace(/<[^>]+>/g, ""),
+        // An unterminated tag runs to the end, so no "<" of the markup is left.
+        .replace(/<[^>]*(?:>|$)/g, ""),
     ),
   );
 
