@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- A message that fails, for example because the database is briefly down, is tried again after a minute instead of at once. Before, an outage of a few seconds could use up all attempts, and the work was left undone (nexus-messaging 1.1.0)
+
 ## [1.10.2] - 2027-01-02
 
 ### Fixed
