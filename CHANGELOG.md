@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.10.2] - 2027-01-02
+
 ### Fixed
 
 - A message that keeps failing is parked after 6 deliveries on RabbitMQ 4.3 and later too (nexus-messaging 1.0.2), instead of being redelivered forever
@@ -191,7 +193,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.2...HEAD
+[1.10.2]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.8.0...v1.9.0
