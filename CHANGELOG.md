@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.10.3] - 2027-01-02
+
 ### Fixed
 
 - A message that fails, for example because the database is briefly down, is tried again after a minute instead of at once. Before, an outage of a few seconds could use up all attempts, and the work was left undone (nexus-messaging 1.1.0)
@@ -197,7 +199,8 @@ No user-facing changes recorded.
 - Replace the flight-time estimate with offline destination info
 - Recover notifications, access, rename/delete and destination info onto main
 
-[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.2...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.3...HEAD
+[1.10.3]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/JanikGeist/nexus-vacations/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/JanikGeist/nexus-vacations/compare/v1.9.0...v1.10.0
